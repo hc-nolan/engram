@@ -7,6 +7,7 @@
 // `italian-campaign-full-map--3#101` is an index into this array and clicking it
 // seeks to the exact event it came from.
 
+import { createCharts } from './charts.js';
 import { createMap } from './map.js';
 
 const PLAYER = new URLSearchParams(location.search).get('player') ?? 'axis-01';
@@ -92,6 +93,45 @@ const rows = [];
     rows.push({ seq: seq++, kind: 'event', turn: event.turn ?? null, side: event.side ?? null, text, payload: event });
   }
 }
+
+// ---- the game by the numbers ---------------------------------------------
+
+/** Per-week totals from the log itself: fuel burned, convoys, losses, refusals. */
+function weeklySeries() {
+  const weeks = Math.max(record.horizon ?? 0, scene.horizon ?? 0, ...rows.map((row) => row.turn ?? 0));
+  const zeroes = () => Array.from({ length: weeks }, () => 0);
+  const sides = { Allied: zeroes(), Axis: zeroes() };
+  const data = { weeks, fuel: { ...sides, Allied: zeroes(), Axis: zeroes() }, losses: { Allied: zeroes(), Axis: zeroes() }, refusals: { Allied: zeroes(), Axis: zeroes() }, convoy: zeroes() };
+  const sideOf = new Map(scene.units.map((unit) => [unit.id, unit.side]));
+  const add = (bucket, side, week, amount) => {
+    if (!side || !bucket[side] || week < 1 || week > weeks) return;
+    bucket[side][week - 1] += amount;
+  };
+  for (const row of rows) {
+    const week = row.turn ?? 1;
+    if (row.kind === 'refusal') {
+      add(data.refusals, row.side, week, 1);
+      continue;
+    }
+    const event = row.payload;
+    if (!event) continue;
+    if (event.type === 'move') add(data.fuel, sideOf.get(event.unit), week, event.fuel_spent ?? 0);
+    if (event.type === 'convoy') data.convoy[week - 1] = (data.convoy[week - 1] ?? 0) + (event.tons ?? 0);
+    if (event.type === 'elimination') {
+      const side = sideOf.get(event.unit);
+      add(data.losses, side, week, 1);
+      sideOf.delete(event.unit);
+    }
+    if (event.type === 'attack') {
+      add(data.losses, sideOf.get(event.attacker), week, event.attacker_losses ?? 0);
+      add(data.losses, sideOf.get(event.defender), week, event.defender_losses ?? 0);
+    }
+    if (event.type === 'reinforcement' && event.unit != null) sideOf.set(event.unit, event.side);
+  }
+  return data;
+}
+
+const charts = createCharts(el('charts'), weeklySeries());
 
 // ---- state ---------------------------------------------------------------
 
@@ -234,7 +274,7 @@ async function refreshMemory(turn, side) {
   const key = `${turn}:${side}`;
   if (memoryCache.has(key)) return renderMemory(memoryCache.get(key), turn, side);
   memoryTurn = key;
-  el('memory-sub').textContent = `week ${turn}`;
+  el('memory-sub').textContent = `${PLAYER} · week ${turn}`;
   const { query, entities } = queryFor(turn, side);
   try {
     const response = await fetch(`/v1/${PLAYER}/recall`, {
@@ -311,6 +351,21 @@ function learnedSection(shown = []) {
   return `<h2>Learned so far</h2>${notes.map((note) => note.html).join('')}`;
 }
 
+/** Whose memory this is, and how much of it: one store per player. */
+async function loadPlayers() {
+  try {
+    const [here, all] = await Promise.all([
+      fetch(`/v1/${PLAYER}/stats`).then((r) => r.json()),
+      fetch('/v1/players').then((r) => r.json()),
+    ]);
+    const games = here.sessions ?? 0;
+    el('memory-heading').textContent = `Memory — ${PLAYER}`;
+    el('memory-note').textContent = `${games} game${games === 1 ? '' : 's'} remembered${all.players.length > 1 ? `, ${all.players.length} players on this brain` : ''}`;
+  } catch {
+    /* the panel works without the counters */
+  }
+}
+
 async function loadLearned() {
   try {
     const graph = await fetch(`/v1/${PLAYER}/graph?limit=400`).then((r) => r.json());
@@ -370,6 +425,7 @@ function escapeHtml(text) {
 // ---- chrome --------------------------------------------------------------
 
 let follow = false;
+let lastChartTurn = null;
 let lastFrameTurn = null;
 let lastFrameRow = 0;
 
@@ -415,6 +471,10 @@ function render() {
     if (busy.length > 0) map.frame(busy);
   }
   map.render({ units: [...units.values()], marks, clock: performance.now() });
+  if (turn !== lastChartTurn) {
+    lastChartTurn = turn;
+    charts.render(turn);
+  }
   if (turn !== memoryTurn) {
     refreshMemory(turn, row?.side);
     banner(turn, row?.side);
@@ -527,6 +587,7 @@ window.__demo = {
 
 buildSpeedButtons();
 loadLearned();
+loadPlayers();
 seekTo(0);
 setPlaying(false);
 requestAnimationFrame((now) => {

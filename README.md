@@ -97,6 +97,11 @@ tween between hexes so a replay reads as movement, and refusals flash where they
 
 ![the demo: week 3 of the compass game, with the procedure recall for that week](docs/img/demo.png)
 
+Under the map, four charts over the same weeks, built from the log's own events — fuel burned,
+Axis convoys delivered, units lost, orders refused — with the playhead's week at full strength and
+the rest dimmed. They answer the questions the board raises but cannot: who is running out of fuel,
+whose supply line is working, whether the refusals are falling off as the brain learns.
+
 Click a citation in the memory panel and the replay seeks to the event that taught it. The recall
 printed there is the same block the harness injects into the agent's prompt — the demo is not a
 mock-up of the memory, it *is* the memory, asked the same way the agent asks.
@@ -136,6 +141,12 @@ HTTP, JSON, one brain per player: [`docs/api.md`](docs/api.md). The MCP server w
 Tools: `engram_recall`, `engram_note`, `engram_reflect`, `engram_search`, `engram_stats`. If
 `engram serve` is running the MCP server talks to it; a Relate store takes one writer, so it opens
 the store itself only when no daemon is up. The CLI does the same when `ENGRAM_URL` is set.
+
+**A brain is per player, and it is the player's.** `players/<player>/` holds one graph and one
+transcript log; naming a different player opens a different brain, with no path between them. The
+harness relies on this: each seat gets `--player-prefix <run>-` plus its own name, so a model
+remembers its own past games across matches and never sees the opponent's. `test/brain.test.ts`
+asserts both halves of that claim.
 
 ## Configuration
 

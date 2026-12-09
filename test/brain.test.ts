@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -273,6 +273,36 @@ test('opening a store does not rewrite it', async () => {
     assert.ok(first, 'a new store stamps itself');
     assert.equal(stamp(), first, 'reopening an unchanged store leaves it untouched');
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('two players in one root do not share a memory', async () => {
+  // A brain is per player: players/<player>/graph.rl plus its own transcript log.
+  // The harness gives each seat its own player id, so an agent remembers its own
+  // past games and never the opponent's.
+  const dir = mkdtempSync(join(tmpdir(), 'engram-'));
+  const alice = Brain.open({ root: dir, player: 'alice' });
+  const bob = Brain.open({ root: dir, player: 'bob' });
+  try {
+    await alice.note({
+      sessionId: 'alice-1',
+      text: 'Fuel evaporates at 9 percent a week, so carry a 10 percent margin',
+      slot: 'fuel',
+      entities: ['fuel'],
+    });
+    assert.ok(existsSync(join(dir, 'alice', 'graph.rl')), 'each player owns a store');
+    assert.ok(existsSync(join(dir, 'bob', 'graph.rl')));
+
+    const mine = await alice.recall({ query: 'how fast does fuel evaporate' });
+    assert.ok(mine.block.includes('9 percent'), 'the writer can recall what it wrote');
+
+    const theirs = await bob.recall({ query: 'how fast does fuel evaporate' });
+    assert.equal(theirs.block, '', 'the other player starts empty');
+    assert.equal(bob.stats().facts, 0);
+  } finally {
+    alice.close();
+    bob.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
