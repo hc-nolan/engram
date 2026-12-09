@@ -212,12 +212,16 @@ export function createMap(canvas) {
       const { x, y } = project(mark.hex.q, mark.hex.r);
       // At the theatre zoom a hex is three pixels wide, so a mark scales with a
       // floor: the refusal is the thing the eye should catch.
-      const unit = Math.max(radius, 6);
+      const unit = Math.max(radius, 9);
       const r = unit * (0.5 + 1.4 * (age / mark.life));
       ctx.save();
       ctx.globalAlpha = Math.max(0, alpha);
       if (mark.kind === 'refusal') {
-        ctx.strokeStyle = '#d9503f';
+        ctx.fillStyle = 'rgba(217, 80, 63, 0.25)';
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(7, unit * 0.9), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ff7260';
         ctx.lineWidth = Math.max(1.6, unit * 0.2);
         const d = unit * 0.5;
         ctx.beginPath();
@@ -314,6 +318,6 @@ export function createMap(canvas) {
       draw();
     },
     get size() { return size * zoom; },
-    debug: () => ({ size, zoom, offset, cells: cells.length }),
+    debug: () => ({ size, zoom, offset, cells: cells.length, marks: state.marks.length, units: state.units.length }),
   };
 }

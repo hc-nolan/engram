@@ -132,7 +132,7 @@ function applyRow(row) {
     if (action?.type === 'move') hex = action.path?.[action.path.length - 1] ?? null;
     else if (action?.type === 'attack') hex = unitHex(action.target);
     else if (action?.type === 'airRecon' || action?.type === 'bomb') hex = action.target ?? null;
-    mark('refusal', hex, 2200);
+    mark('refusal', hex, 3000);
     return;
   }
   const event = row.payload;
@@ -462,6 +462,8 @@ window.__demo = {
   get units() { return [...units.values()].filter((u) => u.hex).map((u) => ({ id: u.id, side: u.side, hex: u.hex })); },
   seek: seekTo,
   debug: () => map.debug(),
+  map,
+  marks: () => marks.map((m) => ({ kind: m.kind, hex: m.hex, born: Math.round(m.born) })),
   pause: () => setPlaying(false),
   speed: (s) => { speed = s; },
 };
