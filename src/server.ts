@@ -14,9 +14,16 @@ import { Brain } from './brain.ts';
 import { secret } from './config.ts';
 import { hashingEmbedder, localEmbedder, openAiEmbedder, type Embedder } from './embed.ts';
 import { inspectorHtml } from './inspector.ts';
+import { League, resultFor, type GameResult, type Side } from './league.ts';
 import { openAiLlm, type Llm } from './llm.ts';
 
 const ROOT = process.env.ENGRAM_ROOT ?? resolve('players');
+
+let LEAGUE: League | null = null;
+function league(): League {
+  LEAGUE ??= League.open(join(ROOT, 'league.rl'));
+  return LEAGUE;
+}
 const REPO = resolve(import.meta.dirname, '..');
 const DEMO = join(REPO, 'demo');
 /** The record the demo replays; any v2 record works. */
@@ -139,6 +146,44 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
   }
   if (url.pathname === '/v1/players') {
     return send(response, 200, { players: [...brains.keys()] });
+  }
+
+  // The league: one store at the root, one node per finished game.
+  if (url.pathname === '/v1/league' && request.method === 'GET') {
+    return send(response, 200, { rows: league().leaderboard() });
+  }
+  if (url.pathname === '/v1/league/result' && request.method === 'POST') {
+    const body = await jsonBody(request);
+    const id = stringOr(body.id);
+    if (!id) return send(response, 400, { error: 'id is required' });
+    const players = Array.isArray(body.players) ? (body.players as Array<Record<string, unknown>>) : [];
+    if (players.length === 0) return send(response, 400, { error: 'players is required' });
+    const winner = (stringOr(body.winner) as Side | null) ?? null;
+    const game: GameResult = {
+      id,
+      scenario: stringOr(body.scenario) ?? 'unknown',
+      seed: numberOr(body.seed) ?? 0,
+      turns: numberOr(body.turns) ?? 0,
+      winner,
+      playedAt: stringOr(body.playedAt) ?? new Date().toISOString(),
+      players: players.map((p) => {
+        const side = (stringOr(p.side) as Side) ?? 'Allied';
+        return {
+          player: stringOr(p.player) ?? 'unknown',
+          side,
+          result: stringOr(p.result) ?? resultFor(side, winner),
+          orders: numberOr(p.orders) ?? 0,
+          refused: numberOr(p.refused) ?? 0,
+          model: stringOr(p.model) ?? undefined,
+          mode: stringOr(p.mode) ?? undefined,
+          recalls: numberOr(p.recalls) ?? 0,
+          blocks: numberOr(p.blocks) ?? 0,
+          learned: numberOr(p.learned) ?? 0,
+        };
+      }),
+    };
+    league().record(game);
+    return send(response, 200, { ok: true, id: game.id });
   }
 
   // /v1/:player/<action>
