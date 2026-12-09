@@ -82,3 +82,21 @@ test('a store survives close and reopen', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('anyTerm ignores the words every sentence has', () => {
+  // `anyTerm` is how recall reads a task rather than a search box, so a single
+  // match is enough to put a row in the briefing. That made "was" a match:
+  // "my move was refused, what should I check" returned four destroyed
+  // garrisons and squeezed the procedure's caveats out of the 1600-char block.
+  const match = toFtsQuery('my move was refused, what should I check', 'or');
+  for (const word of ['was', 'what', 'should', 'i', 'my']) {
+    assert.ok(!match.includes(`"${word}"`), `${word} should not be searched`);
+  }
+  assert.ok(match.includes('refused') && match.includes('check'));
+
+  // A strict query keeps them: `and` is used when the caller means it.
+  assert.ok(toFtsQuery('unit was lost', 'and').includes('"was"'));
+
+  // A query of nothing but stopwords searches for nothing at all.
+  assert.equal(toFtsQuery('what was it', 'or'), '');
+});

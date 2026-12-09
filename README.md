@@ -12,7 +12,7 @@ over weekly turns. That game rewards doctrine — "never let armour outrun a dep
 turn of fuel" — far more than it rewards a larger context window.
 
 - **The demo is a real game.** `stores/demo/` is a committed brain built from a 12-turn match
-  between two `deepseek-v4.1-flash` seats: **438 events, 95 nodes, 175 edges**, and the procedure
+  between two `deepseek-v4.1-flash` seats: **438 events, 97 nodes, 176 edges**, and the procedure
   reflection extracted from the refusals that game produced.
 - **It is also a platform.** `engram serve` gives any harness an HTTP API; `src/mcp.ts` gives Claude
   Code, pi, or any MCP client the same brain as five tools.
@@ -155,7 +155,11 @@ the graph is the lesson:
 That is the thesis in one screenshot: the procedure was not in the prompt, it was not in the context
 window, and it is not a summary of the game — it is what the agent worked out, kept, and can now
 act on. `recall('my move was refused, what should I check')` returns it as instructions, 227 tokens,
-cited to the events it came from.
+cited to the events it came from — with one example refusal beside it and nothing else, because a
+memory that answers everything answers nothing. Ask it something it has no business knowing
+(`'does heat quietly shrink my stockpile of petrol'` against this store) and it says *nothing
+recalled* rather than returning the nearest four facts; the embedding floor is what makes "nearest"
+mean "related".
 
 ## The demos next door
 

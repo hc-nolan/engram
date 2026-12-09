@@ -14,6 +14,16 @@ export interface Embedder {
   /** Stable id recorded with the store; changing it means a new store. */
   readonly id: string;
   readonly dim: number;
+  /**
+   * Cosine similarity below which a neighbour is not about the query.
+   *
+   * Models differ in how much affinity they assign to unrelated text: bge-small
+   * puts any two sentences of English at ~0.7, so a nearest-neighbour search over
+   * four facts always returns three of them, and a query about petrol comes back
+   * holding a note about impassable terrain. A per-embedder floor is what turns
+   * "nearest" into "related".
+   */
+  readonly relevanceFloor: number;
   embed(texts: string[]): Promise<number[][]>;
 }
 
@@ -34,6 +44,9 @@ export function openAiEmbedder(options: OpenAiEmbedderOptions): Embedder {
   return {
     id: `openai:${options.model}:${options.dim}`,
     dim: options.dim,
+    // Hosted embedding models put unrelated text much lower than bge does; this
+    // is the value text-embedding-3-small needs to stop returning everything.
+    relevanceFloor: 0.3,
     async embed(texts: string[]): Promise<number[][]> {
       if (texts.length === 0) return [];
       const response = await fetch(`${base}/embeddings`, {
@@ -73,6 +86,8 @@ export function hashingEmbedder(dim = 256): Embedder {
   return {
     id: `hash:${dim}`,
     dim,
+    // Random-ish buckets: unrelated text lands near 0.
+    relevanceFloor: 0.12,
     async embed(texts: string[]): Promise<number[][]> {
       return texts.map((text) => {
         const vector = new Array<number>(dim).fill(0);
@@ -128,6 +143,9 @@ export async function localEmbedder(options: LocalEmbedderOptions = {}): Promise
   return {
     id: `local:${model}:${dim}`,
     dim,
+    // Measured on this store: a relevant procedure scored 0.85 against a task it
+    // answers, unrelated ones 0.67-0.73.
+    relevanceFloor: 0.76,
     async embed(texts: string[]): Promise<number[][]> {
       if (texts.length === 0) return [];
       const output = await extract(texts, { pooling: 'mean', normalize: true });

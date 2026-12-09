@@ -215,3 +215,41 @@ test('a superseded note does not come back through the log', withBrain(async (br
   const open = brain.transcripts.search('small margin', { openOnly: true });
   assert.equal(open.length, 0, 'but it is not an open belief');
 }));
+
+test('a neighbour below the embedder floor is not about the query', async () => {
+  // bge-small scores any two English sentences at ~0.7, so a top-k over four
+  // facts always returns three of them: a question about petrol came back with a
+  // note about impassable terrain. The floor is what makes nearest mean related.
+  const dir = mkdtempSync(join(tmpdir(), 'engram-'));
+  const dim = 4;
+  const embedder = {
+    id: 'test:floor',
+    dim,
+    relevanceFloor: 0.76,
+    async embed(texts: string[]) {
+      // Axis 0 for fuel, axis 1 for anything else: similarity is 1 or 0, so the
+      // test measures the floor rather than a model's mood.
+      return texts.map((text) => {
+        const vector = new Array(dim).fill(0);
+        vector[text.toLowerCase().includes('fuel') ? 0 : 1] = 1;
+        return vector;
+      });
+    },
+  };
+  const brain = Brain.open({ root: dir, player: 'axis-01', embedder });
+  try {
+    await brain.note({
+      sessionId: 'test-session',
+      text: 'Fuel evaporates at 9 percent a week',
+      slot: 'fuel',
+      entities: ['fuel'],
+    });
+    const near = await brain.recall({ query: 'how fast does fuel go off' });
+    assert.ok(near.pointers.some((p) => p.via === 'vector'), 'the fact about fuel should come back');
+    const far = await brain.recall({ query: 'which garrison held Tobruk' });
+    assert.equal(far.block, '', 'an unrelated question returns nothing, not the nearest lie');
+  } finally {
+    brain.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

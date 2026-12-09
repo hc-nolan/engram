@@ -13,3 +13,7 @@ players/
 eval/*
 !eval/summary.md
 !eval/README.md
+
+# sqlite sidecars are runtime state, not part of the committed brain
+*.sqlite-wal
+*.sqlite-shm

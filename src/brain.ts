@@ -221,7 +221,7 @@ export class Brain {
              OPTIONAL MATCH (f)-[:FROM]->(ep:Episode)
              RETURN 'Fact' AS kind, f.text AS text, f.id AS id,
                     coalesce(f.steps, []) AS steps, coalesce(f.caveats, []) AS caveats,
-                    ep.session AS session, ep.seq AS seq`,
+                    ep.session AS session, ep.seq AS seq, score`,
             { vector, k: limit * 2 },
           ),
           ...this.store.all<VectorRow>(
@@ -230,26 +230,31 @@ export class Brain {
              OPTIONAL MATCH (p)-[:FROM]->(ep:Episode)
              RETURN 'Procedure' AS kind, p.title AS text, p.id AS id,
                     coalesce(p.steps, []) AS steps, coalesce(p.caveats, []) AS caveats,
-                    ep.session AS session, ep.seq AS seq`,
+                    ep.session AS session, ep.seq AS seq, score`,
             { vector, k: limit * 2 },
           ),
         ];
-        rows.forEach((row, index) => {
-          if (!row.text) return;
-          bump(
-            {
-              kind: normalizeKind(row.kind),
-              text: row.text,
-              citation: row.session ? cite(row.session, row.seq) : (row.id ?? ''),
-              score: 0,
-              via: 'vector',
-              id: row.id,
-              steps: row.steps ?? undefined,
-              caveats: row.caveats ?? undefined,
-            },
-            index,
-          );
-        });
+        // A neighbour below the embedder's floor is not about the query: without
+        // this, every recall returns the three facts that exist, whatever was
+        // asked, and the block says nothing while looking confident.
+        const floor = this.#embedder.relevanceFloor;
+        rows
+          .filter((row): row is VectorRow & { text: string } => Boolean(row.text) && Number(row.score ?? 0) >= floor)
+          .forEach((row, index) => {
+            bump(
+              {
+                kind: normalizeKind(row.kind),
+                text: row.text,
+                citation: row.session ? cite(row.session, row.seq) : (row.id ?? ''),
+                score: 0,
+                via: 'vector',
+                id: row.id,
+                steps: row.steps ?? undefined,
+                caveats: row.caveats ?? undefined,
+              },
+              index,
+            );
+          });
       } catch {
         // Vector recall is an optimisation, never a requirement: a missing index
         // or a broken embedder must not break a recall that FTS can serve.
@@ -599,6 +604,8 @@ export class Brain {
 interface VectorRow {
   kind: string;
   text: string | null;
+  /** Cosine similarity as the index reports it; the floor below compares against it. */
+  score?: number;
   id: string;
   steps: string[] | null;
   caveats: string[] | null;
@@ -646,6 +653,11 @@ function renderBlock(pointers: Pointer[]): string {
   if (pointers.length === 0) return '';
   const lines: string[] = ['[MEMORY]'];
   const seen = new Set<string>();
+  // A method beats its instances: when the brain has a procedure or a fact, one
+  // example row is context and four are clutter that pushes the caveats out of
+  // the block.
+  const hasKnowledge = pointers.some((p) => p.kind !== 'transcript' && p.kind !== 'episode');
+  let examples = hasKnowledge ? 1 : 3;
   let used = 0;
   for (const pointer of pointers) {
     // Collapse near-identical rows: "convoy delivered 16000 tons" and "…9000 tons"
@@ -658,13 +670,18 @@ function renderBlock(pointers: Pointer[]): string {
       .replace(/[0-9]+/g, '#')
       .slice(0, 80);
     if (seen.has(shape)) continue;
+    if (pointer.kind === 'transcript') {
+      if (examples <= 0) continue;
+      examples -= 1;
+    }
     seen.add(shape);
     const label = pointer.kind === 'transcript' ? 'log' : pointer.kind;
     const detail =
       pointer.kind === 'procedure' && pointer.steps?.length
         ? `${pointer.text} -> ${pointer.steps.join('; ')}${pointer.caveats?.length ? ` (caveats: ${pointer.caveats.join('; ')})` : ''}`
         : pointer.text;
-    const room = pointer.kind === 'transcript' ? 200 : 460;
+    // A procedure's steps are the value: give them room the log does not need.
+    const room = pointer.kind === 'transcript' ? 200 : pointer.kind === 'procedure' ? 900 : 460;
     const line = `- ${label}: ${collapse(detail, room)}${pointer.citation ? ` (${pointer.citation})` : ''}`;
     if (used + line.length > MAX_BLOCK_CHARS) break;
     lines.push(line);
@@ -673,9 +690,16 @@ function renderBlock(pointers: Pointer[]): string {
   return lines.length > 1 ? lines.join('\n') : '';
 }
 
-/** One line, no newlines. A procedure gets more room: its steps are the value. */
+/** One line, no newlines, cut on a boundary so a step is never severed mid-word. */
 function collapse(text: string, max = 260): string {
-  return text.replace(/\s+/g, ' ').trim().slice(0, max);
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  const clipped = flat.slice(0, max - 1);
+  // Prefer the end of a step, then the end of a word.
+  const semicolon = clipped.lastIndexOf('; ');
+  const space = clipped.lastIndexOf(' ');
+  const cut = semicolon > max * 0.6 ? semicolon + 1 : space > 0 ? space : clipped.length;
+  return `${clipped.slice(0, cut).trimEnd()}…`;
 }
 
 function slug(text: string): string {

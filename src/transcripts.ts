@@ -259,6 +259,20 @@ export class Transcripts {
  * term matching is what makes a hit likely at all — bm25 then ranks the rows
  * that match several.
  */
+/**
+ * Words that carry no search signal. Without this, `anyTerm` recall matched a
+ * row for "was": a task like "my move was refused, what should I check" pulled
+ * four destroyed garrisons into the briefing and pushed the procedure's caveats
+ * out of it.
+ */
+const STOPWORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'but', 'by', 'can', 'do', 'does', 'did',
+  'for', 'from', 'had', 'has', 'have', 'how', 'i', 'if', 'in', 'is', 'it', 'its', 'me', 'my',
+  'not', 'of', 'on', 'or', 'should', 'so', 'that', 'the', 'their', 'them', 'then', 'there',
+  'these', 'they', 'this', 'to', 'was', 'we', 'were', 'what', 'when', 'where', 'which', 'who',
+  'why', 'will', 'with', 'you', 'your',
+]);
+
 export function toFtsQuery(query: string, operator: 'and' | 'or' = 'and'): string {
   const words = [...new Set(
     query
@@ -266,7 +280,10 @@ export function toFtsQuery(query: string, operator: 'and' | 'or' = 'and'): strin
       .split(/[^\p{L}\p{N}_]+/u)
       // A one-letter word is noise; a one-digit number is a unit id ("unit 7") or
       // a coordinate, which is exactly what a wargame searches for.
-      .filter((word) => word.length > 1 || /\d/.test(word)),
+      .filter((word) => word.length > 1 || /\d/.test(word))
+      // "unit 7" is a real query; "was" is not. Stopwords go only for `anyTerm`,
+      // where a single match is enough to put a row in front of the agent.
+      .filter((word) => (operator === 'or' ? !STOPWORDS.has(word) : true)),
   )].slice(0, 24);
   if (words.length === 0) return '';
   return words.map((word) => `"${word}"`).join(operator === 'or' ? ' OR ' : ' AND ');
