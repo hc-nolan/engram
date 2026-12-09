@@ -18,6 +18,7 @@ import { resolve } from 'node:path';
 import { Brain } from './brain.ts';
 import { EngramHttp, EngramLocal, type Engram } from './client.ts';
 import { embedderFromEnv, llmFromEnv } from './server.ts';
+import { digestTurn, renderDigest } from './digest.ts';
 import type { EventRow } from './transcripts.ts';
 
 const ROOT = process.env.ENGRAM_ROOT ?? resolve('players');
@@ -110,7 +111,7 @@ async function main(): Promise<void> {
       if (!player || !file) usage('import-record needs <player> <record.json>');
       const brain = Brain.open({ root: ROOT, player, embedder: await embedderFromEnv(), llm: llmFromEnv() });
       openBrains.push(brain);
-      const result = importRecord(brain, readFileSync(file, 'utf8'));
+      const result = await importRecord(brain, readFileSync(file, 'utf8'));
       console.log(JSON.stringify(result, null, 2));
       brain.close();
       return;
@@ -211,7 +212,7 @@ async function main(): Promise<void> {
  * decisions, refusals and the engine's event log, which is exactly the L2 shape:
  * one row per thing that happened, with the decision as its reference.
  */
-export function importRecord(brain: Brain, text: string): { session: string; events: number } {
+export async function importRecord(brain: Brain, text: string): Promise<{ session: string; events: number }> {
   const record = JSON.parse(text) as {
     seed?: number;
     scenario?: string;
@@ -248,23 +249,34 @@ export function importRecord(brain: Brain, text: string): { session: string; eve
     if (rendered) push(rendered);
   }
 
-  const written = brain.appendEvents(sessionId, rows);
+  // Label every row with its Game-Turn. The live harness writes "Game-Turn 19 ..."
+  // on each row it records, and an unlabelled import cannot answer a question
+  // that names a week: the row is there, the identifier that finds it is not.
+  const labelled = rows.map((row) => ({
+    ...row,
+    text: typeof row.turn === 'number' ? `Game-Turn ${row.turn} | ${row.text}` : row.text,
+  }));
+  const written = brain.appendEvents(sessionId, labelled);
 
   // One episode per game-turn: the graph's unit of "what happened", pointing at
   // the events above. Without this the brain would be text-search only.
   const turns = new Map<number, EventRow[]>();
-  for (const row of rows) {
+  for (const row of labelled) {
     if (typeof row.turn !== 'number') continue;
     const bucket = turns.get(row.turn) ?? [];
     bucket.push(row);
     turns.set(row.turn, bucket);
   }
+  const engineEvents = (record.events ?? []) as DigestEvent[];
   for (const [turn, bucket] of [...turns.entries()].sort((a, b) => a[0] - b[0])) {
     const interesting = bucket.filter((row) => /refusal|eliminat|victory|convoy|evaporation/.test(row.kind));
-    const text = [...interesting, ...bucket]
+    const narrative = [...interesting, ...bucket]
       .slice(0, 6)
       .map((row) => row.text)
       .join(' · ');
+    // The arithmetic comes first and survives verbatim: an episode that says
+    // "a convoy arrived" cannot answer "how much tonnage came ashore".
+    const digest = renderDigest(digestTurn(engineEvents, turn));
     // Anchors, not claims: the units and hexes that turn was actually about. This
     // is what lets recall start from what is in play rather than from word overlap.
     const entities = new Set<string>();
@@ -273,13 +285,14 @@ export function importRecord(brain: Brain, text: string): { session: string; eve
       for (const match of row.text.matchAll(/(\d{1,3}),(\d{1,3})/g)) entities.add(`hex/${match[1]},${match[2]}`);
       if (entities.size >= 16) break;
     }
-    brain.writeEpisode({
+    await brain.writeEpisodeEmbedded({
       sessionId,
       id: `${sessionId}/t${turn}`,
       kind: 'turn',
       at: turnDate(turn),
       seq: bucket[0].seq,
-      text: `Game-Turn ${turn}: ${text}`,
+      turn,
+      text: narrative ? `${digest} ${narrative}` : digest,
       entities: [...entities].slice(0, 16),
     });
   }
@@ -301,6 +314,8 @@ interface Decision {
   implicit?: boolean;
   rejected?: { action?: unknown; error?: string; code?: string }[];
 }
+
+type DigestEvent = import('./digest.ts').DigestEvent;
 
 interface EngineEvent {
   type: string;

@@ -38,6 +38,12 @@ export function vectorIndexes(dim: number): string[] {
     `CREATE VECTOR INDEX procedure_embedding IF NOT EXISTS
        FOR (p:Procedure) ON (p.embedding) WITH [p.closedAt]
        OPTIONS {indexConfig: {\`vector.dimensions\`: ${dim}, \`vector.similarity_function\`: 'cosine'}}`,
+    // Episodes were reachable only through the entities they mention, so a
+    // question with no unit or hex in it ("how much tonnage came ashore in week
+    // 19") could not see them at all.
+    `CREATE VECTOR INDEX episode_embedding IF NOT EXISTS
+       FOR (e:Episode) ON (e.embedding) WITH [e.closedAt]
+       OPTIONS {indexConfig: {\`vector.dimensions\`: ${dim}, \`vector.similarity_function\`: 'cosine'}}`,
   ];
 }
 
@@ -57,7 +63,9 @@ MERGE (ep:Episode {id: $episode.id})
                 ep.kind = $episode.kind,
                 ep.at = datetime($episode.at),
                 ep.text = $episode.text,
-                ep.seq = $episode.seq
+                ep.seq = $episode.seq,
+                ep.turn = $episode.turn,
+                ep.embedding = CASE WHEN $episode.embedding IS NULL THEN NULL ELSE vector($episode.embedding, $dim, FLOAT32) END
 WITH ep
 MERGE (s:Session {id: $episode.session})
 MERGE (s)-[:HAS_EPISODE]->(ep)

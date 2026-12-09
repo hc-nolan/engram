@@ -56,6 +56,11 @@ export interface Reflection {
 }
 
 const RRF_K = 60;
+
+/** Episodes are long and numeric; they pool to the middle of the similarity space. */
+const EPISODE_FLOOR = 0.6;
+/** How much worse than the best episode a sibling may score and still be shown. */
+const EPISODE_MARGIN = 0.05;
 const MAX_BLOCK_CHARS = 1600;
 const DERIVED_WEIGHT = 1.6;
 
@@ -186,7 +191,39 @@ export class Brain {
       });
     }
 
-    // 2. full text over the transcript
+    // 2. the turn a question names, if it names one.
+    //    "What happened in week 19" turns on a number, and a number is exactly
+    //    what an embedding flattens: measured with bge-small, the right week's
+    //    digest scores 0.70 against the question and a different week's 0.64, so
+    //    the vector top-k lands on an arbitrary week. The episode already stores
+    //    `seq`, so recall matches the identifier directly instead of asking
+    //    cosine to rediscover it.
+    if (useGraph && input.query) {
+      const turns = [...input.query.matchAll(/(?:week|game-turn|turn)\s*(\d{1,3})\b/gi)].map((m) => Number(m[1]));
+      if (turns.length > 0) {
+        const rows = this.store.all<{
+          text: string;
+          id: string;
+          session: string | null;
+          seq: number | null;
+        }>(
+          `MATCH (e:Episode)
+           WHERE e.turn IN $turns
+           RETURN e.text AS text, e.id AS id, e.session AS session, e.seq AS seq, e.turn AS turn
+           ORDER BY e.turn`,
+          { turns },
+        );
+        rows.forEach((row, index) => {
+          if (!row.text) return;
+          bump(
+            { kind: 'episode', text: row.text, citation: cite(row.session, row.seq), score: 0, via: 'entity', id: row.id },
+            index,
+          );
+        });
+      }
+    }
+
+    // 3. full text over the transcript
     if (useTranscript && input.query && input.query.trim().length > 2) {
       // Recall gets a sentence about a situation, not a search box: match on any
       // term and let bm25 rank the rows that share several.
@@ -210,7 +247,7 @@ export class Brain {
       });
     }
 
-    // 3. vectors over derived knowledge, when an embedder is configured
+    // 4. vectors over derived knowledge, when an embedder is configured
     if (useGraph && this.#embedder && input.query && input.query.trim().length > 2) {
       try {
         const [vector] = await this.#embedder.embed([input.query]);
@@ -233,13 +270,33 @@ export class Brain {
                     ep.session AS session, ep.seq AS seq, score`,
             { vector, k: limit * 2 },
           ),
+          // Episodes answer "what happened in week 19", which is a continuity
+          // question with no entity in it. They were unreachable by vector, so the
+          // distilled tier looked useless next to raw transcripts.
+          ...this.vectorEpisodes(vector, limit * 2),
         ];
         // A neighbour below the embedder's floor is not about the query: without
         // this, every recall returns the three facts that exist, whatever was
         // asked, and the block says nothing while looking confident.
+        //
+        // Episodes need their own bar. Measured with bge-small: a week's digest
+        // scores 0.62-0.70 against the question that belongs to it and 0.49-0.64
+        // against a different week - a real signal, but a narrow one, because long
+        // dense text pools to the middle. The single 0.76 floor that keeps facts
+        // honest therefore discarded every episode ever written, which is why the
+        // graph arm looked useless next to raw transcripts.
         const floor = this.#embedder.relevanceFloor;
+        const bestEpisode = Math.max(
+          EPISODE_FLOOR,
+          ...rows.filter((row) => row.kind === 'Episode').map((row) => Number(row.score ?? 0)),
+        );
+        const episodeBar = Math.max(EPISODE_FLOOR, bestEpisode - EPISODE_MARGIN);
         rows
-          .filter((row): row is VectorRow & { text: string } => Boolean(row.text) && Number(row.score ?? 0) >= floor)
+          .filter((row): row is VectorRow & { text: string } => {
+            if (!row.text) return false;
+            const score = Number(row.score ?? 0);
+            return row.kind === 'Episode' ? score >= episodeBar : score >= floor;
+          })
           .forEach((row, index) => {
             bump(
               {
@@ -273,18 +330,70 @@ export class Brain {
    * mentions `unit/18` and `hex/28,140` is what lets recall start from what is in
    * play instead of from word overlap. Derived nodes come later, from `reflect`.
    */
+  /**
+   * Episode vectors, isolated from the fact/procedure queries: an old store has
+   * episodes without embeddings, and one empty index must not take the other two
+   * down with it.
+   */
+  private vectorEpisodes(vector: number[], k: number): VectorRow[] {
+    try {
+      return this.store.all<VectorRow>(
+        `MATCH (e:Episode)
+         SEARCH e IN (VECTOR INDEX episode_embedding FOR $vector WHERE e.closedAt IS NULL LIMIT $k) SCORE AS score
+         RETURN 'Episode' AS kind, e.text AS text, e.id AS id,
+                [] AS steps, [] AS caveats,
+                e.session AS session, e.seq AS seq, score`,
+        { vector, k },
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Write an episode with its embedding, when an embedder is configured. Episode
+   * vectors are what let a question in prose reach the turn it is about; without
+   * them recall could only find an episode through a named unit or hex.
+   */
+  async writeEpisodeEmbedded(input: {
+    sessionId: string;
+    id?: string;
+    kind?: string;
+    at?: string;
+    seq?: number;
+    /** Game-Turn the episode covers, when it covers one: the identifier a
+     *  question like "what happened in week 19" actually turns on. */
+    turn?: number;
+    text: string;
+    entities?: string[];
+  }): Promise<{ id: string }> {
+    let embedding: number[] | undefined;
+    if (this.#embedder && input.text.trim().length > 0) {
+      try {
+        const [vector] = await this.#embedder.embed([input.text.slice(0, 900)]);
+        embedding = vector;
+      } catch {
+        embedding = undefined;
+      }
+    }
+    return this.writeEpisode({ ...input, embedding });
+  }
+
   writeEpisode(input: {
     sessionId: string;
     id?: string;
     kind?: string;
     at?: string;
     seq?: number;
+    turn?: number;
     text: string;
     entities?: string[];
+    embedding?: number[];
   }): { id: string } {
     const at = input.at ?? new Date().toISOString();
     const id = input.id ?? `${input.sessionId}/${input.kind ?? 'episode'}/${input.seq ?? this.nextSeq(input.sessionId)}`;
     this.store.write(WRITE_EPISODE, {
+      dim: this.#embedder?.dim ?? 0,
       episode: {
         id,
         session: input.sessionId,
@@ -292,6 +401,8 @@ export class Brain {
         at,
         text: input.text.slice(0, 900),
         seq: input.seq ?? null,
+        turn: input.turn ?? null,
+        embedding: input.embedding ?? null,
       },
       mentions: (input.entities ?? []).map((key) => ({
         key: key.trim().toLowerCase(),
@@ -328,7 +439,8 @@ export class Brain {
       { seq, kind: input.kind ?? 'note', text: input.text, at, ref: id },
     ]);
     this.store.write(WRITE_EPISODE, {
-      episode: { id: episodeId, session: input.sessionId, kind: 'note', at, text: input.text, seq },
+      dim: this.#embedder?.dim ?? 0,
+      episode: { id: episodeId, session: input.sessionId, kind: 'note', at, text: input.text, seq, embedding: null },
       mentions: (input.entities ?? []).map((key) => ({ key, name: key, kind: 'entity' })),
     });
     this.store.write(WRITE_FACTS, {
@@ -393,7 +505,8 @@ export class Brain {
       { seq, kind: 'reflection', text: `reflected: ${extraction.why ?? ''}`, at, ref: episodeId },
     ]);
     this.store.write(WRITE_EPISODE, {
-      episode: { id: episodeId, session: input.sessionId, kind: 'reflection', at, text: extraction.why ?? '', seq },
+      dim: this.#embedder?.dim ?? 0,
+      episode: { id: episodeId, session: input.sessionId, kind: 'reflection', at, text: extraction.why ?? '', seq, embedding: null },
       mentions: this.entityKeys([...procedures, ...doctrines, ...facts].flatMap((x) => x.about ?? [])).map((key) => ({
         key,
         name: key,
