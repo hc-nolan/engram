@@ -174,7 +174,7 @@ ablation possible rather than an anecdote.
 
 The ablation script lives there (`cna/scripts/eval-arms.sh`): paired seeds, four arms, each arm's
 players kept across its own games so game 2 is played by a brain that remembers game 1. A first
-paired seed is reported with its confound in `cna/docs/design.md`; the honest finding was that the
+paired seed is reported with its confound in `docs/design.md`; the honest finding was that the
 gateway, not the arm, decided who got to play, which is why the matrix is run deliberately rather
 than quoted.
 

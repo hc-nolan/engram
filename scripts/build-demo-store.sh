@@ -10,13 +10,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-RECORDS="${1:-eval/both}"
+RECORDS="${1:-stores/records}"
 PLAYER="${2:-axis-01}"
 export ENGRAM_ROOT="${ENGRAM_ROOT:-$PWD/stores/demo}"
 export ENGRAM_EMBED="${ENGRAM_EMBED:-local}"
 
 if [ ! -d "$RECORDS" ]; then
-  echo "no records at $RECORDS (run scripts/eval-arms.sh or scripts/real-game.sh first)" >&2
+  echo "no records at $RECORDS (cna/scripts/eval-arms.sh or cna/scripts/real-game.sh writes them)" >&2
   exit 1
 fi
 
