@@ -169,22 +169,43 @@ html, body {
   padding: 11px 20px;
   border-top: 1px solid var(--line);
 }
-#scrub {
-  flex: 1;
-  appearance: none;
-  height: 3px;
+.timeline { position: relative; flex: 1; height: 26px; display: flex; align-items: center; }
+
+/* Week boundaries, so the bar reads as a game and not as a progress strip. */
+.weeks { position: absolute; inset: 0; pointer-events: none; }
+.weeks i {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
   background: var(--line);
-  border-radius: 2px;
+}
+
+#scrub {
+  position: relative;
+  width: 100%;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  /* The thumb is 11px; a 3px track with a 3px hit area is a bar nobody can grab. */
+  height: 26px;
+  cursor: pointer;
   outline: none;
+}
+#scrub::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--fg) var(--played, 0%), var(--line) var(--played, 0%));
 }
 #scrub::-webkit-slider-thumb {
   appearance: none;
   width: 11px;
   height: 11px;
+  margin-top: -4px;
   border-radius: 50%;
   background: var(--fg);
-  cursor: pointer;
 }
+#scrub:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(221, 228, 236, 0.25); }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }

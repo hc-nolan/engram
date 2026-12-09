@@ -192,6 +192,7 @@ function seekTo(index) {
   marks = marks.filter((m) => m.kind === 'refusal').slice(-3);
   applied = target + 1;
   el('scrub').value = String(target);
+  el('scrub').style.setProperty('--played', `${(target / Math.max(1, rows.length - 1)) * 100}%`);
   render();
 }
 
@@ -395,6 +396,10 @@ function render() {
   const row = rows[Math.max(0, applied - 1)];
   const turn = row?.turn ?? 1;
   el('where').textContent = `week ${turn} of ${record.horizon ?? scene.horizon} · ${row?.side ?? ''}`;
+  const position = Math.max(0, applied - 1);
+  const scrub = el('scrub');
+  if (document.activeElement !== scrub) scrub.value = String(position);
+  scrub.style.setProperty('--played', `${(position / Math.max(1, rows.length - 1)) * 100}%`);
   const hud = el('ticker');
   hud.textContent = row?.text ?? '';
   hud.className = `ticker ${row?.kind === 'refusal' ? 'refusal' : ''}`;
@@ -475,6 +480,19 @@ el('camera').addEventListener('click', () => {
   if (!follow) map.fit();
 });
 el('scrub').max = String(rows.length - 1);
+// One tick per turn boundary, placed where that turn's first row sits.
+{
+  const weeks = el('weeks');
+  let lastTurn = null;
+  rows.forEach((row, index) => {
+    if (row.turn == null || row.turn === lastTurn) return;
+    lastTurn = row.turn;
+    const tick = document.createElement('i');
+    tick.style.left = `${(index / Math.max(1, rows.length - 1)) * 100}%`;
+    tick.title = `week ${row.turn}`;
+    weeks.appendChild(tick);
+  });
+}
 el('scrub').addEventListener('input', (e) => {
   setPlaying(false);
   seekTo(Number(e.target.value));

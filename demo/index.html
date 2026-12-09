@@ -36,7 +36,10 @@
       </aside>
 
       <footer class="transport">
-        <input type="range" id="scrub" min="0" max="0" value="0" step="1" />
+        <div class="timeline">
+          <div class="weeks" id="weeks"></div>
+          <input type="range" id="scrub" min="0" max="0" value="0" step="1" aria-label="Playback position" />
+        </div>
         <div class="legend">
           <span><i class="sw allied"></i>Allied</span>
           <span><i class="sw axis"></i>Axis</span>
