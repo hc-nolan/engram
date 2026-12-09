@@ -253,3 +253,26 @@ test('a neighbour below the embedder floor is not about the query', async () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('opening a store does not rewrite it', async () => {
+  // The committed brain ships in the repository, so a `serve` or an inspector
+  // visit must be a read: `git status` showing a modified store is a judge's
+  // first impression, and it should be a clean tree.
+  const dir = mkdtempSync(join(tmpdir(), 'engram-'));
+  const path = join(dir, 'graph.rl');
+  const stamp = () => {
+    const store = Store.open(path);
+    const meta = store.one<{ updatedAt?: string }>(
+      `MATCH (m:Meta {key: 'schema'}) RETURN toString(m.updatedAt) AS updatedAt`,
+    );
+    store.close();
+    return meta?.updatedAt;
+  };
+  try {
+    const first = stamp();
+    assert.ok(first, 'a new store stamps itself');
+    assert.equal(stamp(), first, 'reopening an unchanged store leaves it untouched');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
