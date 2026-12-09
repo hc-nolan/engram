@@ -104,7 +104,9 @@ const startUnits = new Map(
 let units = new Map();
 let marks = [];
 let applied = 0; // how many rows the map currently shows
-let playing = true;
+// Opening on a still frame: a replay that starts itself is a replay you have to
+// rewind to see the beginning of.
+let playing = false;
 let speed = 4;
 let accumulator = 0;
 let lastFrame = performance.now();
@@ -449,9 +451,15 @@ function banner(turn, side) {
   bannerTimer = setTimeout(() => node.classList.remove('on'), 1400);
 }
 
+const PLAY_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1.5 L10 6 L2.5 10.5 Z" fill="currentColor"/></svg>';
+const PAUSE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="1.5" width="3" height="9" fill="currentColor"/><rect x="7" y="1.5" width="3" height="9" fill="currentColor"/></svg>';
+
 function setPlaying(next) {
   playing = next;
-  el('play').textContent = playing ? 'Pause' : 'Play';
+  const button = el('play');
+  button.innerHTML = playing ? PAUSE_ICON : PLAY_ICON;
+  button.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  button.title = playing ? 'Pause (space)' : 'Play (space)';
 }
 
 function buildSpeedButtons() {
@@ -473,6 +481,12 @@ window.addEventListener('resize', () => {
 });
 
 el('play').addEventListener('click', () => setPlaying(!playing));
+window.addEventListener('keydown', (event) => {
+  if (event.code !== 'Space' || event.metaKey || event.ctrlKey) return;
+  if (event.target instanceof HTMLInputElement) return;
+  event.preventDefault();
+  setPlaying(!playing);
+});
 el('camera').addEventListener('click', () => {
   follow = !follow;
   el('camera').textContent = follow ? 'follow the front' : 'whole map';
@@ -514,7 +528,7 @@ window.__demo = {
 buildSpeedButtons();
 loadLearned();
 seekTo(0);
-setPlaying(true);
+setPlaying(false);
 requestAnimationFrame((now) => {
   lastFrame = now;
   tick(now);
