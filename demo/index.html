@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Engram — a game played from memory</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="top">
+        <div class="brand">
+          <span class="mark">ENGRAM</span>
+          <span class="rule"></span>
+          <span class="title" id="scenario">The Campaign for North Africa</span>
+        </div>
+        <div class="meta">
+          <span class="chip" id="week">week —</span>
+          <span class="chip" id="side">—</span>
+          <span class="chip ghost" id="progress">—</span>
+        </div>
+      </header>
+
+      <main class="stage">
+        <canvas id="map"></canvas>
+        <div class="banner" id="banner"></div>
+        <div class="hud" id="hud">
+          <div class="hud-line" id="ticker">—</div>
+        </div>
+        <div class="controls">
+          <button class="icon" id="play" title="Play / pause">▶</button>
+          <div class="speeds" id="speeds"></div>
+          <button class="icon" id="reset" title="Fit the map">⤢</button>
+        </div>
+      </main>
+
+      <aside class="memory">
+        <div class="memory-head">
+          <h1>What it remembers</h1>
+          <span class="sub" id="memory-sub">recall for this week</span>
+        </div>
+        <div class="memory-body" id="memory-body">
+          <div class="placeholder">The brain is loading…</div>
+        </div>
+        <div class="memory-foot">
+          <div class="stat"><b id="stat-nodes">—</b><span>nodes</span></div>
+          <div class="stat"><b id="stat-edges">—</b><span>edges</span></div>
+          <div class="stat"><b id="stat-events">—</b><span>events</span></div>
+          <div class="stat"><b id="stat-tokens">—</b><span>tokens</span></div>
+        </div>
+      </aside>
+
+      <footer class="transport">
+        <input type="range" id="scrub" min="0" max="0" value="0" step="1" />
+        <div class="legend">
+          <span><i class="sw allied"></i>Allied</span>
+          <span><i class="sw axis"></i>Axis</span>
+          <span><i class="sw depot"></i>Depot</span>
+          <span><i class="sw objective"></i>Objective</span>
+          <span><i class="sw refusal"></i>Refused</span>
+        </div>
+      </footer>
+    </div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

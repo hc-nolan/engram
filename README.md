@@ -88,6 +88,23 @@ ENGRAM_EMBED=local scripts/build-demo-store.sh stores/records axis-01
 (The committed store is served read-only by the inspector; `serve` takes the write lock, so run the
 build script against a copy — `scripts/video-setup.sh` does exactly that.)
 
+## Watch a game from memory
+
+`engram serve` also serves the demo at **`/demo`**: one real 12-turn match replayed at 1×–16×, with
+the brain's recall for the current week beside it. The camera holds a readable hex size and follows
+the front (the full map is 20,406 hexes — fit-the-theatre makes every counter a pixel), counters
+tween between hexes so a replay reads as movement, and refusals flash where they happened.
+
+![the demo: week 3 of the compass game, with the procedure recall for that week](docs/img/demo.png)
+
+Click a citation in the memory panel and the replay seeks to the event that taught it. The recall
+printed there is the same block the harness injects into the agent's prompt — the demo is not a
+mock-up of the memory, it *is* the memory, asked the same way the agent asks.
+
+The map, roster and sites come from `demo/data/scene.json`, regenerated from the engine with
+`scripts/export-scene.sh`; the game comes from `stores/records/`. Neither the demo nor the
+inspector needs the harness to run.
+
 ## The three hooks
 
 An agent needs memory at exactly three moments. Engram exposes nothing else.
@@ -193,7 +210,8 @@ docs/design.md     the longer argument: L0/L1/L2, procedures over facts, the abl
 docs/overnight.md  a session log: what broke, in the order it broke
 stores/demo/       a committed brain (Relate store + transcript log), inspectable and reproducible
 stores/records/    the game records it was built from
-scripts/           build-demo-store.sh, video-setup.sh, demo-script.md
+scripts/           build-demo-store.sh, video-setup.sh, export-scene.sh, demo-script.md
+demo/              the demo app: replay + memory, served at /demo (no build step)
 cna/               the wargame harness (submodule)
 ```
 

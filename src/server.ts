@@ -7,8 +7,9 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { resolve } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 import { Brain } from './brain.ts';
 import { secret } from './config.ts';
 import { hashingEmbedder, localEmbedder, openAiEmbedder, type Embedder } from './embed.ts';
@@ -16,6 +17,10 @@ import { inspectorHtml } from './inspector.ts';
 import { openAiLlm, type Llm } from './llm.ts';
 
 const ROOT = process.env.ENGRAM_ROOT ?? resolve('players');
+const REPO = resolve(import.meta.dirname, '..');
+const DEMO = join(REPO, 'demo');
+/** The record the demo replays; any v2 record works. */
+const DEMO_RECORD = process.env.ENGRAM_DEMO_RECORD ?? join(REPO, 'stores/records/compass-3.json');
 const PORT = Number(process.env.ENGRAM_PORT ?? 4319);
 const HOST = process.env.ENGRAM_HOST ?? '127.0.0.1';
 
@@ -115,6 +120,19 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
   if (url.pathname === '/' || url.pathname === '/index.html') {
     const players = [...brains.keys()];
     return sendHtml(response, 200, inspectorHtml(players.length > 0 ? players : ['axis-01']));
+  }
+  // The demo app: a replay of a real game with the brain's recall beside it.
+  // Served from the same origin as the API so the page needs no CORS and no
+  // second process: `engram serve` then open /demo.
+  if (url.pathname === '/demo' || url.pathname === '/demo/') {
+    return sendFile(response, join(DEMO, 'index.html'));
+  }
+  if (url.pathname.startsWith('/demo/')) {
+    const name = url.pathname.slice('/demo/'.length);
+    if (name === 'data/game.json') return sendFile(response, DEMO_RECORD);
+    const file = resolve(DEMO, name);
+    if (!file.startsWith(DEMO)) return send(response, 403, { error: 'not found' });
+    return sendFile(response, file);
   }
   if (url.pathname === '/health') {
     return send(response, 200, { ok: true, players: [...brains.keys()], embedder: EMBEDDER?.id ?? null, llm: LLM?.id ?? null });
@@ -261,6 +279,31 @@ function send(response: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
   response.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) });
   response.end(payload);
+}
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+};
+
+/** Static files, both for the demo and for the inspector's images. */
+function sendFile(response: ServerResponse, path: string): void {
+  if (!existsSync(path)) return send(response, 404, { error: `no such file: ${path}` });
+  try {
+    const body = readFileSync(path);
+    response.writeHead(200, {
+      'content-type': MIME[extname(path)] ?? 'application/octet-stream',
+      'content-length': body.length,
+      'cache-control': 'no-cache',
+    });
+    response.end(body);
+  } catch (error) {
+    send(response, 500, { error: error instanceof Error ? error.message : String(error) });
+  }
 }
 
 function sendHtml(response: ServerResponse, status: number, html: string): void {

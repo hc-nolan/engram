@@ -18,6 +18,8 @@ export function inspectorHtml(players: string[]): string {
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; }
   header { display:flex; gap:16px; align-items:baseline; padding:12px 16px; border-bottom:1px solid var(--line); }
+  #demo { margin-left:auto; font-family:var(--mono); font-size:11px; letter-spacing:0.08em; color:var(--memory,#9ad0b4); text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:4px 10px; }
+  #demo:hover { border-color:var(--memory,#9ad0b4); }
   h1 { font-size:14px; letter-spacing:.12em; text-transform:uppercase; margin:0; }
   select, button { background:var(--panel); color:var(--fg); border:1px solid var(--line); padding:4px 8px; font:inherit; }
   #wrap { display:grid; grid-template-columns:1fr 360px; height:calc(100vh - 49px); }
@@ -44,6 +46,7 @@ export function inspectorHtml(players: string[]): string {
   <span class="muted">memory inspector</span>
   <select id="player">${players.map((p) => `<option>${escapeHtml(p)}</option>`).join('')}</select>
   <button id="reload">reload</button>
+  <a id="demo" href="/demo/" title="A real game replayed, with this brain's recall beside it">▶ watch a game</a>
   <span id="count" class="muted"></span>
   <span id="legend">
     <span><i style="background:var(--doctrine)"></i>supersedes</span>
