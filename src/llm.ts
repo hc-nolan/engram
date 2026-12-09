@@ -33,7 +33,11 @@ export interface OpenAiLlmOptions {
 }
 
 export function openAiLlm(options: OpenAiLlmOptions): Llm {
-  const base = options.baseUrl.replace(/\/$/, '');
+  // Tolerate a base URL that already names the endpoint: an operator who pastes
+  // `https://host/v1/chat/completions` should not get a 404 on every extraction.
+  const base = options.baseUrl
+    .replace(/\/$/, '')
+    .replace(/\/chat\/completions$/, '');
   const timeout = options.timeoutMs ?? 60_000;
   const usage: Usage = { calls: 0, promptTokens: 0, completionTokens: 0 };
 
