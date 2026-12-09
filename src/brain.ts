@@ -481,7 +481,15 @@ export class Brain {
   sourceEvents(
     id: string,
     window = 2,
-  ): { id: string; label: string; text: string; closed: boolean; events: EventRow[] } | undefined {
+  ): {
+    id: string;
+    label: string;
+    text: string;
+    closed: boolean;
+    steps: string[];
+    caveats: string[];
+    events: EventRow[];
+  } | undefined {
     const node = this.store.one<{
       id: string;
       label: string;
@@ -489,6 +497,8 @@ export class Brain {
       closed: boolean;
       session: string | null;
       seq: number | null;
+      steps: string[] | null;
+      caveats: string[] | null;
     }>(
       `MATCH (n) WHERE coalesce(n.id, n.key) = $id
        OPTIONAL MATCH (n)-[:FROM]->(ep:Episode)
@@ -496,7 +506,9 @@ export class Brain {
               coalesce(n.title, n.text, n.name) AS text,
               n.closedAt IS NOT NULL AS closed,
               coalesce(ep.session, n.session) AS session,
-              coalesce(ep.seq, n.seq) AS seq
+              coalesce(ep.seq, n.seq) AS seq,
+              coalesce(n.steps, []) AS steps,
+              coalesce(n.caveats, []) AS caveats
        LIMIT 1`,
       { id },
     );
@@ -505,7 +517,15 @@ export class Brain {
       node.session && node.seq !== null
         ? this.transcripts.read(node.session, Math.max(0, node.seq - window), node.seq + window)
         : [];
-    return { id: node.id, label: node.label, text: node.text ?? '', closed: Boolean(node.closed), events };
+    return {
+      id: node.id,
+      label: node.label,
+      text: node.text ?? '',
+      closed: Boolean(node.closed),
+      steps: node.steps ?? [],
+      caveats: node.caveats ?? [],
+      events,
+    };
   }
 
   stats() {

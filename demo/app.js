@@ -231,7 +231,7 @@ async function refreshMemory(turn, side) {
   const key = `${turn}:${side}`;
   if (memoryCache.has(key)) return renderMemory(memoryCache.get(key), turn, side);
   memoryTurn = key;
-  el('memory-sub').textContent = `recall for week ${turn}`;
+  el('memory-sub').textContent = `week ${turn}`;
   const { query, entities } = queryFor(turn, side);
   try {
     const response = await fetch(`/v1/${PLAYER}/recall`, {
@@ -244,15 +244,14 @@ async function refreshMemory(turn, side) {
     memoryCache.set(key, recall);
     renderMemory(recall, turn, side);
   } catch (error) {
-    el('memory-body').innerHTML = `<div class="placeholder">The brain is not answering: ${error.message}</div>`;
+    el('memory-body').innerHTML = `<p class="empty">The brain is not answering: ${escapeHtml(error.message)}</p>`;
   }
 }
 
 function renderMemory(recall, turn, side) {
   const body = el('memory-body');
-  el('stat-tokens').textContent = recall.approxTokens ? String(recall.approxTokens) : '0';
   if (!recall.block) {
-    body.innerHTML = `<div class="placeholder">Nothing recalled for week ${turn}. The brain has no lesson that bears on this moment — and it says so instead of inventing one.</div>`;
+    body.innerHTML = `<p class="empty">Nothing from earlier games bears on week ${turn}.</p>`;
     return;
   }
   // An episode is context, and one is enough: six of them would be a transcript.
@@ -273,27 +272,40 @@ function renderMemory(recall, turn, side) {
       ? `<ol class="steps">${pointer.steps.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ol>`
       : '';
     const caveats = pointer.caveats?.length
-      ? `<div class="caveats">caveats: ${pointer.caveats.map(escapeHtml).join(' · ')}</div>`
+      ? `<p class="caveats">${pointer.caveats.map(escapeHtml).join(' ')}</p>`
       : '';
     const jump = Number.isFinite(seq) && seq < rows.length
-      ? `<button class="cite" data-seq="${seq}" title="${escapeHtml(citation)}">event #${seq} ↗</button>`
-      : `<span class="cite">${escapeHtml(citation)}</span>`;
-    return `<div class="card ${kind}">
-      <div class="kind"><span>${kind}</span>${jump}</div>
-      <div class="body">${escapeHtml(pointer.text)}</div>
+      ? `<button class="cite" data-seq="${seq}" title="${escapeHtml(citation)}">Go to the event</button>`
+      : '';
+    return `<article class="note">
+      <p class="kind">${labelFor(kind)}</p>
+      <p class="text${kind === 'episode' ? ' episode-text' : ''}">${escapeHtml(pointer.text)}</p>
       ${steps}${caveats}
-    </div>`;
+      ${jump}
+    </article>`;
   });
-  body.innerHTML = cards.join('') + learnedSection();
+  body.innerHTML = cards.join('') + learnedSection(pointers.map((p) => p.id).filter(Boolean));
   for (const button of body.querySelectorAll('button.cite[data-seq]')) {
     button.addEventListener('click', () => seekTo(Number(button.dataset.seq)));
   }
 }
 
 /** The brain's whole derived layer: what it has worked out, not just what it recalled. */
-let learnedHtml = '';
-function learnedSection() {
-  return learnedHtml;
+let learnedNotes = [];
+
+/** The graph holds a procedure's title; its steps arrive with a recall. */
+function stepsFor(id) {
+  for (const recall of memoryCache.values()) {
+    const hit = (recall.pointers ?? []).find((pointer) => pointer.id === id);
+    if (hit) return hit;
+  }
+  return null;
+}
+function learnedSection(shown = []) {
+  const seen = new Set(shown);
+  const notes = learnedNotes.filter((note) => !seen.has(note.id));
+  if (notes.length === 0) return '';
+  return `<h2>Learned so far</h2>${notes.map((note) => note.html).join('')}`;
 }
 
 async function loadLearned() {
@@ -304,36 +316,53 @@ async function loadLearned() {
       .filter((node) => order.includes(String(node.label).toLowerCase()) && !node.closed)
       .sort((a, b) => order.indexOf(a.label.toLowerCase()) - order.indexOf(b.label.toLowerCase()));
     if (derived.length === 0) return;
-    learnedHtml = `<details class="learned">
-      <summary>what it has worked out: ${derived.length} ${derived.length === 1 ? 'lesson' : 'lessons'}</summary>
-      ${derived
-        .map(
-          (node) => `<div class="card ${String(node.label).toLowerCase()}">
-            <div class="kind"><span>${escapeHtml(String(node.label).toLowerCase())}</span></div>
-            <div class="body">${escapeHtml(node.text)}</div>
-          </div>`,
-        )
-        .join('')}
-    </details>`;
+    // The graph carries a procedure's title; its steps live on the node itself.
+    const details = new Map(
+      await Promise.all(
+        derived.map(async (node) => {
+          try {
+            const full = await fetch(`/v1/${PLAYER}/node?id=${encodeURIComponent(node.id)}`).then((r) => r.json());
+            return [node.id, full];
+          } catch {
+            return [node.id, null];
+          }
+        }),
+      ),
+    );
+    learnedNotes = derived.map((node) => {
+      const detail = details.get(node.id) ?? stepsFor(node.id);
+      const steps = detail?.steps?.length
+        ? `<ol class="steps">${detail.steps.map((step) => `<li>${escapeHtml(step)}</li>`).join('')}</ol>`
+        : '';
+      const caveats = detail?.caveats?.length
+        ? `<p class="caveats">${detail.caveats.map(escapeHtml).join(' ')}</p>`
+        : '';
+      return {
+        id: node.id,
+        html: `<article class="note">
+          <p class="kind">${labelFor(String(node.label).toLowerCase())}</p>
+          <p class="text">${escapeHtml(node.text)}</p>
+          ${steps}${caveats}
+        </article>`,
+      };
+    });
+    // The panel may already have rendered a week before the graph arrived.
+    if (memoryTurn) refreshMemory(Number(memoryTurn.split(':')[0]), memoryTurn.split(':')[1]);
   } catch {
     /* the panel is still usable without it */
   }
+}
+
+const LABELS = { procedure: 'Procedure', fact: 'Fact', doctrine: 'Doctrine', episode: 'Earlier turn', transcript: 'Log line' };
+function labelFor(kind) {
+  return LABELS[kind] ?? 'Note';
 }
 
 function escapeHtml(text) {
   return String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
 
-async function loadStats() {
-  try {
-    const stats = await fetch(`/v1/${PLAYER}/stats`).then((r) => r.json());
-    el('stat-nodes').textContent = stats.nodes ?? '—';
-    el('stat-edges').textContent = stats.relationships ?? '—';
-    el('stat-events').textContent = stats.events ?? '—';
-  } catch {
-    /* the panel still works without the counters */
-  }
-}
+
 
 // ---- chrome --------------------------------------------------------------
 
@@ -365,14 +394,11 @@ function followHexes() {
 function render() {
   const row = rows[Math.max(0, applied - 1)];
   const turn = row?.turn ?? 1;
-  el('week').textContent = `week ${turn}/${record.horizon ?? scene.horizon}`;
-  el('side').textContent = row?.side ?? '—';
-  el('side').style.color = SIDES[row?.side] ?? 'var(--fg)';
-  el('progress').textContent = `${applied}/${rows.length} events`;
+  el('where').textContent = `week ${turn} of ${record.horizon ?? scene.horizon} · ${row?.side ?? ''}`;
   const hud = el('ticker');
-  hud.textContent = row?.text ?? '—';
-  hud.className = `hud-line ${row?.kind === 'refusal' ? 'refusal' : ''}`;
-  el('scenario').textContent = `${scene.scenario} · seed ${record.seed} · ${record.winner ?? 'unfinished'}`;
+  hud.textContent = row?.text ?? '';
+  hud.className = `ticker ${row?.kind === 'refusal' ? 'refusal' : ''}`;
+  el('scenario').textContent = scene.scenario;
   // A camera that follows the counters beats a camera that shows all of Libya:
   // at 2,000 hexes the war is a thin strip of coast.
   if (follow && (turn !== lastFrameTurn || applied - lastFrameRow > 12)) {
@@ -411,7 +437,7 @@ let bannerTimer = null;
 /** A turn banner, so a replay at 8x still reads as a sequence of weeks. */
 function banner(turn, side) {
   const node = el('banner');
-  node.textContent = `WEEK ${turn} · ${side ?? ''}`;
+  node.textContent = `Week ${turn} · ${side ?? ''}`;
   node.style.color = SIDES[side] ?? 'var(--fg)';
   node.classList.add('on');
   clearTimeout(bannerTimer);
@@ -420,7 +446,7 @@ function banner(turn, side) {
 
 function setPlaying(next) {
   playing = next;
-  el('play').textContent = playing ? '⏸' : '▶';
+  el('play').textContent = playing ? 'Pause' : 'Play';
 }
 
 function buildSpeedButtons() {
@@ -442,10 +468,9 @@ window.addEventListener('resize', () => {
 });
 
 el('play').addEventListener('click', () => setPlaying(!playing));
-el('reset').addEventListener('click', () => {
+el('camera').addEventListener('click', () => {
   follow = !follow;
-  el('reset').title = follow ? 'Following the action (click for the whole theatre)' : 'Whole theatre (click to follow the action)';
-  el('reset').textContent = follow ? '⌖' : '⤢';
+  el('camera').textContent = follow ? 'follow the front' : 'whole map';
   if (follow) lastFrameTurn = null;
   if (!follow) map.fit();
 });
@@ -469,7 +494,6 @@ window.__demo = {
 };
 
 buildSpeedButtons();
-loadStats();
 loadLearned();
 seekTo(0);
 setPlaying(true);

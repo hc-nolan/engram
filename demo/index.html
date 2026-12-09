@@ -9,44 +9,29 @@
   <body>
     <div class="shell">
       <header class="top">
-        <div class="brand">
-          <span class="mark">ENGRAM</span>
-          <span class="rule"></span>
-          <span class="title" id="scenario">The Campaign for North Africa</span>
-        </div>
-        <div class="meta">
-          <span class="chip" id="week">week —</span>
-          <span class="chip" id="side">—</span>
-          <span class="chip ghost" id="progress">—</span>
-        </div>
+        <span class="wordmark">Engram</span>
+        <span class="title" id="scenario">The Campaign for North Africa</span>
+        <span class="where" id="where">week 1</span>
       </header>
 
       <main class="stage">
         <canvas id="map"></canvas>
         <div class="banner" id="banner"></div>
-        <div class="hud" id="hud">
-          <div class="hud-line" id="ticker">—</div>
-        </div>
+        <div class="ticker" id="ticker"></div>
         <div class="controls">
-          <button class="icon" id="play" title="Play / pause">▶</button>
+          <button id="play">Pause</button>
           <div class="speeds" id="speeds"></div>
-          <button class="icon" id="reset" title="Fit the map">⤢</button>
+          <button id="camera">whole map</button>
         </div>
       </main>
 
       <aside class="memory">
         <div class="memory-head">
-          <h1>What it remembers</h1>
-          <span class="sub" id="memory-sub">recall for this week</span>
+          <h1>Memory</h1>
+          <span class="sub" id="memory-sub">week 1</span>
         </div>
         <div class="memory-body" id="memory-body">
-          <div class="placeholder">The brain is loading…</div>
-        </div>
-        <div class="memory-foot">
-          <div class="stat"><b id="stat-nodes">—</b><span>nodes</span></div>
-          <div class="stat"><b id="stat-edges">—</b><span>edges</span></div>
-          <div class="stat"><b id="stat-events">—</b><span>events</span></div>
-          <div class="stat"><b id="stat-tokens">—</b><span>tokens</span></div>
+          <p class="empty">Loading.</p>
         </div>
       </aside>
 
@@ -57,7 +42,6 @@
           <span><i class="sw axis"></i>Axis</span>
           <span><i class="sw depot"></i>Depot</span>
           <span><i class="sw objective"></i>Objective</span>
-          <span><i class="sw refusal"></i>Refused</span>
         </div>
       </footer>
     </div>
