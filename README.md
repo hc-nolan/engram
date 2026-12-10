@@ -189,6 +189,66 @@ memory that answers everything answers nothing. Ask it something it has no busin
 recalled* rather than returning the nearest four facts; the embedding floor is what makes "nearest"
 mean "related".
 
+## What the evaluation measured
+
+Wins are the wrong metric: the scenario is unbalanced, and a model that plays badly can still win a
+12-turn game by accident. What memory can be scored on is **continuity** — questions about a game
+that is already over, whose answers are in the record and nowhere else.
+
+`scripts/continuity-probe.ts` generates those questions from a finished record (what the convoy
+landed in a given week, which unit was lost, how many orders were refused and why, where a unit
+stood), shuffles them deterministically, and asks each arm for an answer. Score is correct answers
+against the record:
+
+| arm | correct of 17 |
+| --- | --- |
+| no memory | 3 |
+| transcripts (raw log, searched) | 11 |
+| graph (entities, facts, procedures, episodes) | **16** |
+| both | 16 |
+
+The raw log is better than nothing and worse than a graph, which is the expected shape: a search
+over 5,000 events finds the line but not the answer. Four things had to be fixed before the graph
+arm got there, and each one is a general lesson rather than a CNA quirk:
+
+1. **A summary that drops the numbers cannot answer questions about the numbers.** The first
+   episode per turn was prose — "the Axis advanced toward Sollum" — and the probe asked how many tons
+   landed in week 19. Episodes now carry a `TurnDigest`: tonnage, evaporation, supply state,
+   refusals by code, losses, moves per side, rendered as a table ahead of the narrative.
+2. **A node type without a vector index is invisible.** Episodes were written and never indexed, so
+   recall could return facts and procedures but never a week. `episode_embedding` is now a vector
+   index like any other.
+3. **A relevance floor tuned for facts kills episodes.** Long, numeric text pools near the middle of
+   similarity space: the right week scored 0.62–0.70 against its own query, under the 0.76 floor that
+   suits short factual statements. Episodes get their own floor (0.60) and margin (0.05).
+4. **An identifier is not a meaning.** Cosine similarity put week 17 above week 19 for the query
+   "week 19" (0.700 vs 0.639) — a week number is an identifier, and asking an embedding to rediscover
+   a number is a category error. Episodes store their turn, and recall matches
+   `(?:week|turn)\s*(\d+)` directly, falling back to similarity for everything else.
+
+Two negative results are worth as much as the positive one.
+
+**Twelve-turn games teach nothing, and the memory says so.** Five games in a row for one persistent
+player, each ending in a reflection: ten reflections across both sides, every one of them concluding
+"routine supply and refusals, nothing transferable", zero procedures, doctrines or facts written.
+That is the extractor doing its job — those games had no refusal the player adapted to. The loop
+closed earlier (and in the 111-turn campaign) precisely where play contained a lesson. Memory
+compounds from episodes with consequences, not from turns.
+
+**A model plays this game as a logistics exercise.** The committed 111-turn campaign
+(`stores/records/campaign-111.json`, seed 7) is 809 decisions and 1,660 orders: 671 moves, 666
+end-turns, 9 attacks, 5 recon flights. Three attacks in the whole war, all in week 1; 52 refusals
+(3%). The Axis won because the scenario starts won. `docs/chronicle-111.md` is that game written up
+from the record — phase by phase, with the numbers the prose is answerable to — and it reads as what
+it was: a hundred weeks of careful shipping.
+
+**Reasoning effort is a cost knob, not a quality knob, but it is not free either.** On glm-5.3-flash
+a trivial JSON request spends ~500 reasoning tokens by default and 6 at `reasoning_effort: minimal`;
+the harness now defaults to `minimal` for play agents (`CNA_REASONING_EFFORT`) and leaves the
+gateway default for reflection, because "is anything here reusable" is a judgement. Measured: the
+same session judged "nothing reusable" at both settings, so effort was not what made reflection
+quiet — but starving a judgement of thinking tokens is the wrong default to bake in.
+
 ## The demos next door
 
 The wargame harness is a separate project, pulled in as a submodule because the interesting part of
@@ -209,6 +269,16 @@ players kept across its own games so game 2 is played by a brain that remembers 
 paired seed is reported with its confound in `docs/design.md`; the honest finding was that the
 gateway, not the arm, decided who got to play, which is why the matrix is run deliberately rather
 than quoted.
+
+The demo (`/demo` on the service, or `pnpm demo`) plays any record in `ENGRAM_DEMO_RECORDS` back —
+map, per-side resources, the memory panel that shows what the player recalled that week — with a
+game picker, a memory picker for the player behind each side, and the league table from `/v1/league`.
+It opens paused on week 1 on purpose: a replay that starts playing itself is a video, and the point
+is that you can stop it and ask what the player knew.
+
+A finished game names its own memory session (`session` in the record, `<scenario>--<seed>-<start>`),
+so two runs of the same seed cannot be paired with each other's memories. `GET /v1/find?session=…`
+answers which player holds a session, which is how the demo knows whose recall to replay.
 
 ## Layout
 
