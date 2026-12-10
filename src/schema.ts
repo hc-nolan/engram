@@ -66,6 +66,10 @@ MERGE (ep:Episode {id: $episode.id})
                 ep.seq = $episode.seq,
                 ep.turn = $episode.turn,
                 ep.embedding = CASE WHEN $episode.embedding IS NULL THEN NULL ELSE vector($episode.embedding, $dim, FLOAT32) END
+  ON MATCH SET ep.text = $episode.text,
+               ep.turn = coalesce($episode.turn, ep.turn),
+               ep.seq = coalesce($episode.seq, ep.seq),
+               ep.embedding = CASE WHEN $episode.embedding IS NULL THEN ep.embedding ELSE vector($episode.embedding, $dim, FLOAT32) END
 WITH ep
 MERGE (s:Session {id: $episode.session})
 MERGE (s)-[:HAS_EPISODE]->(ep)
