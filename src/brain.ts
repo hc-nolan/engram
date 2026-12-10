@@ -213,11 +213,15 @@ export class Brain {
            ORDER BY e.turn`,
           { turns, session: input.session ?? null },
         );
-        rows.forEach((row, index) => {
+        // A named turn is not a guess to be fused with other guesses: the caller
+        // said which week it means, so that week goes first and the rest of the
+        // block answers around it. Rank 1-RRF_K puts it at the head of the fusion
+        // without a special case in the sort.
+        rows.forEach((row) => {
           if (!row.text) return;
           bump(
             { kind: 'episode', text: row.text, citation: cite(row.session, row.seq), score: 0, via: 'entity', id: row.id },
-            index,
+            1 - RRF_K,
           );
         });
       }

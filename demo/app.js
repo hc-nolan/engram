@@ -296,7 +296,9 @@ async function refreshMemory(turn, side) {
   const key = `${turn}:${side}`;
   if (memoryCache.has(key)) return renderMemory(memoryCache.get(key), turn, side);
   memoryTurn = key;
-  el('memory-sub').textContent = `${PLAYER} · week ${turn}`;
+  // The chooser already names the player; the line under the heading is about the
+  // week, so it says which week rather than repeating the name twice.
+  el('memory-sub').textContent = `week ${turn}${side ? ` · ${side}` : ''}`;
   const { query, entities } = queryFor(turn, side);
   try {
     const response = await fetch(`/v1/${PLAYER}/recall`, {
@@ -309,7 +311,7 @@ async function refreshMemory(turn, side) {
     // A seek can outrun a response during playback. Show what came back and say
     // which week it is about, rather than blanking the panel every time the
     // replay overtakes the network.
-    el('memory-sub').textContent = `${PLAYER} · week ${turn}`;
+    el('memory-sub').textContent = `week ${turn}${side ? ` · ${side}` : ''}`;
     renderMemory(recall, turn, side);
   } catch (error) {
     el('memory-body').innerHTML = `<p class="empty">The brain is not answering: ${escapeHtml(error.message)}</p>`;
@@ -323,15 +325,17 @@ function renderMemory(recall, turn, side) {
     return;
   }
   // An episode is context, and one is enough: six of them would be a transcript.
-  let episodes = 1;
-  const pointers = (recall.pointers ?? []).filter((pointer) => {
-    if (pointer.kind !== 'episode') return true;
-    // Nearest-by-entity can surface last month's episode; the panel is about this
-    // week, so an episode that is not this turn is not shown as this turn's.
-    if (!String(pointer.text).startsWith(`Game-Turn ${turn}:`)) return false;
-    episodes -= 1;
-    return episodes >= 0;
-  });
+  // Prefer this week's, but a near-by week is still worth showing - its text names
+  // its own turn, and an empty panel reads as "the memory had nothing" when it
+  // simply had nothing about *this* week.
+  const all = recall.pointers ?? [];
+  const thisTurn = (pointer) => String(pointer.text ?? '').startsWith(`Game-Turn ${turn}:`);
+  const pointers = (() => {
+    const episodes = all.filter((pointer) => pointer.kind === 'episode');
+    const others = all.filter((pointer) => pointer.kind !== 'episode');
+    const kept = [episodes.find(thisTurn) ?? episodes[0]].filter(Boolean);
+    return [...others, ...kept].slice(0, 6);
+  })();
   const cards = pointers.map((pointer) => {
     const kind = pointer.kind ?? 'log';
     const citation = pointer.citation ?? '';
@@ -625,6 +629,17 @@ window.__demo = {
  * right game next to the wrong brain and reports "nothing", which looks like a
  * memory failure rather than a pairing mistake.
  */
+let records = [];
+let playersCache = null;
+async function knownPlayers() {
+  if (playersCache) return playersCache;
+  playersCache = await fetch('/v1/players')
+    .then((r) => r.json())
+    .then((body) => body.players ?? [])
+    .catch(() => []);
+  return playersCache;
+}
+
 const playerForSessionCache = new Map();
 async function playerForSession(id, turns) {
   if (playerForSessionCache.has(id)) return playerForSessionCache.get(id);
@@ -659,10 +674,12 @@ async function loadGame(id) {
   seekTo(0);
 
   // Pair the game with the brain that remembers it, when one does.
+  const entry = records.find((candidate) => candidate.id === id);
   const owner = await playerForSession(session, record.turns);
-  if (owner && owner !== PLAYER) {
-    PLAYER = owner;
-    el('memory-player').value = owner;
+  const players = await knownPlayers();
+  const chosen = fillChooser(players, entry, owner);
+  if (chosen !== PLAYER || owner) {
+    PLAYER = owner ?? chosen;
     memoryCache.clear();
     memoryTurn = null;
     refreshMemory(currentTurn, currentSide);
@@ -733,6 +750,51 @@ async function renderLeague() {
   }
 }
 
+/** The seats a record names: who played each side, and with what memory. */
+function seatsOf(entry) {
+  const seats = entry?.seats ?? [];
+  const allied = seats.find((seat) => seat.side === 'Allied');
+  const axis = seats.find((seat) => seat.side === 'Axis');
+  return { allied, axis };
+}
+
+/**
+ * A label that tells two runs of one seed apart. The scenario and seed are not
+ * enough — the interesting difference between two replays of seed 7 is which
+ * brains played it, and what they were allowed to remember.
+ */
+function gameLabel(entry, index, all) {
+  const result = entry.winner ? `${entry.winner} won` : 'unfinished';
+  const { allied, axis } = seatsOf(entry);
+  const twin = all.some((other) => other.id !== entry.id && other.seed === entry.seed && other.turns === entry.turns);
+  const short = (name) => name.replace(/-?(allied|axis)$/, '');
+  const brains = twin && allied && axis
+    ? ` · ${short(allied.player) === short(axis.player) ? short(allied.player) : `${short(allied.player)} v ${short(axis.player)}`}`
+    : '';
+  const mode = allied?.mode && allied.mode !== 'none' ? ` · ${allied.mode}` : '';
+  return `${entry.title} · ${entry.turns} weeks · ${result}${mode}${brains}`;
+}
+
+/**
+ * Whose memory the panel can show: this game's own seats first, because a replay
+ * paired with someone else's brain reports "nothing" and looks like a memory
+ * failure. Every other player stays reachable in a second group.
+ */
+function fillChooser(players, entry, owner) {
+  const chooser = el('memory-player');
+  const { allied, axis } = seatsOf(entry);
+  const here = [owner, allied?.player, axis?.player].filter(Boolean);
+  const mine = [...new Set(here)].filter((name) => players.includes(name) || name === owner);
+  const rest = players.filter((name) => !mine.includes(name));
+  const options = (list) => list.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+  chooser.innerHTML =
+    (mine.length ? `<optgroup label="this game">${options(mine)}</optgroup>` : '') +
+    (rest.length ? `<optgroup label="every player (${rest.length})">${options(rest)}</optgroup>` : '');
+  const wanted = mine.includes(owner) ? owner : mine[0] ?? players[0];
+  if (wanted) chooser.value = wanted;
+  return wanted ?? PLAYER;
+}
+
 async function bootPickers() {
   // Whose memory, first: loading a game may switch the panel to the player that
   // actually remembers it, which needs the chooser to exist already.
@@ -741,9 +803,7 @@ async function bootPickers() {
     .then((body) => body.players ?? [])
     .catch(() => []);
   const chooser = el('memory-player');
-  chooser.innerHTML = players.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
-  if (players.includes(PLAYER)) chooser.value = PLAYER;
-  else if (players.length > 0) PLAYER = players[0];
+  PLAYER = fillChooser(players, null, players.includes(PLAYER) ? PLAYER : null);
   chooser.addEventListener('change', () => {
     PLAYER = chooser.value;
     memoryCache.clear();
@@ -757,12 +817,10 @@ async function bootPickers() {
     .then((r) => r.json())
     .catch(() => ({ records: [] }));
   const games = list.records ?? [];
+  records = games;
   const picker = el('game');
   picker.innerHTML = games
-    .map((entry) => {
-      const result = entry.winner ? `${entry.winner} won` : 'unfinished';
-      return `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.title)} · ${entry.turns} weeks · ${escapeHtml(result)}</option>`;
-    })
+    .map((entry, index) => `<option value="${escapeHtml(entry.id)}">${escapeHtml(gameLabel(entry, index, games))}</option>`)
     .join('');
   const wanted = params.get('game') ?? games[0]?.id ?? null;
   if (wanted && games.some((entry) => entry.id === wanted)) picker.value = wanted;

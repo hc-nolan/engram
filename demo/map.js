@@ -298,12 +298,16 @@ export function createMap(canvas) {
     const [minX, maxX] = trim(pts.map((p) => p.x), 0.15);
     const [minY, maxY] = trim(pts.map((p) => p.y), 0.15);
     const pad = 120;
-    const spanX = Math.max(4, maxX - minX + 2);
-    const spanY = Math.max(4, maxY - minY + 2);
+    // A span floor as well as a ceiling: the front can be a handful of units in
+    // one corner, and framing those alone fills the screen with three hexes and
+    // no idea where they are. 38 hexes across is close enough to read a counter
+    // and far enough to see the coast it is on.
+    const spanX = Math.max(38, maxX - minX + 2);
+    const spanY = Math.max(26, maxY - minY + 2);
     // 20,406 hexes: fitting the theatre makes every counter a pixel, so the
     // camera holds a readable hex size and frames the stretch of front where
     // the last events happened instead.
-    size = Math.min(18, Math.max(9, Math.min((width - pad) / spanX, (height - pad) / spanY)));
+    size = Math.min(12, Math.max(7, Math.min((width - pad) / spanX, (height - pad) / spanY)));
     zoom = 1;
     offset = {
       x: width / 2 - (size * (minX + maxX)) / 2,

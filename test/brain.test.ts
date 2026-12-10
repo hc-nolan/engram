@@ -306,3 +306,26 @@ test('two players in one root do not share a memory', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/**
+ * The turn a question names is not a guess. Entity-anchored traversal happily
+ * returns the most recent episode that mentions a unit, which for a 111-turn game
+ * is the last week of the war; a caller that said "week 50" must get week 50.
+ */
+test('a named turn outranks the episodes entity traversal prefers', withBrain(async (brain) => {
+  const session = brain.startSession({ id: 'long-game', scenario: 'compass', seed: 7 });
+  for (const turn of [1, 2, 50, 111]) {
+    await brain.writeEpisodeEmbedded({
+      sessionId: session,
+      id: `${session}/t${turn}`,
+      kind: 'turn',
+      turn,
+      text: `Game-Turn ${turn}: convoy ${turn * 100} t; unit 4 in supply`,
+      entities: ['unit/4'],
+    });
+  }
+  const recall = await brain.recall({ query: 'turn 50 Axis', entities: ['unit/4'], session, limit: 4 });
+  const first = recall.pointers[0];
+  assert.match(String(first?.text), /^Game-Turn 50:/, `expected week 50 first, got ${first?.text}`);
+  assert.ok(recall.pointers.length > 1, 'the other hits still answer around it');
+}));

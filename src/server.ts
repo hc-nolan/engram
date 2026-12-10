@@ -50,6 +50,9 @@ interface RecordEntry {
   events: number;
   decisions: number;
   players: string[];
+  /** Who actually played each side, and with what memory: the label that tells
+   *  two runs of one seed apart, and the players this game's memory belongs to. */
+  seats?: { side: string; player: string; mode: string }[];
 }
 
 const recordCache = new Map<string, { at: number; entry: RecordEntry }>();
@@ -74,6 +77,7 @@ function listRecords(): RecordEntry[] {
           decisions?: unknown[];
           allied?: { name?: string };
           axis?: { name?: string };
+          memory?: { side?: string; player?: string; mode?: string }[];
         };
         if (!Array.isArray(record.events) || typeof record.seed !== 'number') return undefined;
         const entry: RecordEntry = {
@@ -87,6 +91,13 @@ function listRecords(): RecordEntry[] {
           decisions: record.decisions?.length ?? 0,
           session: (record as { session?: string }).session,
           players: [record.allied?.name, record.axis?.name].filter((n): n is string => Boolean(n)),
+          seats: (record.memory ?? [])
+            .filter((seat) => seat.side && seat.player)
+            .map((seat) => ({
+              side: seat.side as string,
+              player: seat.player as string,
+              mode: seat.mode ?? 'none',
+            })),
         };
         recordCache.set(name, { at, entry });
         return entry;
