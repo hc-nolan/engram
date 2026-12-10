@@ -329,3 +329,37 @@ test('a named turn outranks the episodes entity traversal prefers', withBrain(as
   assert.match(String(first?.text), /^Game-Turn 50:/, `expected week 50 first, got ${first?.text}`);
   assert.ok(recall.pointers.length > 1, 'the other hits still answer around it');
 }));
+
+/**
+ * A fact that names the game it came from is a learning; a fact floating alone is
+ * indistinguishable from a write that half failed. `FROM` is the citation, but it
+ * only exists while the episode does - the session link is the durable one.
+ */
+test('derived nodes are linked to the session they were learned in', withBrain(async (brain, dir) => {
+  brain.close();
+  const learning = Brain.open({
+    root: dir,
+    player: 'axis-01',
+    llm: fakeLlm([
+      {
+        reusable: true,
+        why: 'a refusal named the cost',
+        doctrines: [{ text: 'a refusal is information about the map, not an accident' }],
+      },
+    ]),
+  });
+  try {
+    const session = learning.startSession({ id: 'camp-9', scenario: 'compass', seed: 9 });
+    learning.appendEvents(session, [{ seq: 0, kind: 'refusal', text: 'move rejected: impassable hex' }]);
+    await learning.reflect({ sessionId: session, outcome: 'draw' });
+
+    const edges = learning.graph(80).edges.filter((edge) => edge.type === 'IN_SESSION');
+    assert.ok(
+      edges.some((edge) => edge.target === session && edge.source.startsWith('doc/')),
+      `the doctrine points at its game, edges: ${JSON.stringify(edges)}`,
+    );
+    assert.equal(learning.linkDerivedToSessions(), 0, 'linking twice changes nothing');
+  } finally {
+    learning.close();
+  }
+}));

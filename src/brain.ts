@@ -15,7 +15,16 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Embedder } from './embed.ts';
 import type { Llm } from './llm.ts';
-import { ENSURE_SESSION, RECALL_BY_ENTITY, SUPERSEDE, WRITE_DOCTRINES, WRITE_EPISODE, WRITE_FACTS, WRITE_PROCEDURES } from './schema.ts';
+import {
+  ENSURE_SESSION,
+  LINK_DERIVED,
+  RECALL_BY_ENTITY,
+  SUPERSEDE,
+  WRITE_DOCTRINES,
+  WRITE_EPISODE,
+  WRITE_FACTS,
+  WRITE_PROCEDURES,
+} from './schema.ts';
 import { Store } from './store.ts';
 import { Transcripts, type EventRow } from './transcripts.ts';
 
@@ -84,7 +93,30 @@ export class Brain {
     mkdirSync(dir, { recursive: true });
     const store = Store.open(join(dir, 'graph.rl'), { embeddingDim: options.embedder?.dim });
     const transcripts = Transcripts.open(join(dir, 'transcripts.sqlite'));
-    return new Brain(options.player, store, transcripts, options.embedder, options.llm);
+    const brain = new Brain(options.player, store, transcripts, options.embedder, options.llm);
+    // Stores written before derived nodes were linked to their game get the edge
+    // on open: a fact with no edges reads as a bug, and it is one.
+    brain.linkDerivedToSessions();
+    return brain;
+  }
+
+  /**
+   * Attach every derived node to the session it was learned in. The session id is
+   * the second path segment of the node id (`proc/<session>/<seq>/<slug>`), so this
+   * works for stores written before the link existed.
+   */
+  linkDerivedToSessions(): number {
+    const orphans = this.store.all<{ id: string }>(
+      `MATCH (x) WHERE (x:Fact OR x:Procedure OR x:Doctrine)
+         AND NOT EXISTS { MATCH (x)-[:IN_SESSION]->() }
+       RETURN x.id AS id`,
+    );
+    const links = orphans
+      .map((row) => ({ id: row.id, session: String(row.id).split('/')[1] ?? '' }))
+      .filter((link) => link.session.length > 0);
+    if (links.length === 0) return 0;
+    this.store.write(LINK_DERIVED, { links });
+    return links.length;
   }
 
   // ---- sessions ---------------------------------------------------------
@@ -552,6 +584,9 @@ export class Brain {
         embedding: vectors[offset++] ?? null,
       })),
     });
+    // Every derived node names its game, so a learning read on its own still says
+    // where it came from - and so a fact is never a node with no edges.
+    this.linkDerivedToSessions();
     for (const fact of facts) {
       if (fact.slot) {
         this.store.write(SUPERSEDE, { slots: [{ id: `fact/${input.sessionId}/${seq}/${slug(fact.text).slice(0, 24)}`, slot: fact.slot }] });
@@ -568,28 +603,75 @@ export class Brain {
 
   // ---- reading ----------------------------------------------------------
 
-  /** Nodes and edges for the inspector. */
-  graph(limit = 400): { nodes: GraphNode[]; edges: GraphEdge[] } {
-    // `closedAt` travels to the inspector so a superseded belief can be drawn as
-    // one: the point of keeping history is being able to see it.
-    const nodes = this.store.all<{ id: string; label: string; text: string; closed: boolean }>(
-      `MATCH (n)
-       WHERE n:Session OR n:Episode OR n:Entity OR n:Fact OR n:Procedure OR n:Doctrine
-       RETURN coalesce(n.id, n.key, n.text) AS id, labels(n)[0] AS label,
-              coalesce(n.title, n.text, n.name, n.id) AS text,
-              n.closedAt IS NOT NULL AS closed
-       LIMIT $limit`,
+  /**
+   * Nodes and edges for the inspector.
+   *
+   * Two views, because a campaign store is 900 episodes and 4 facts, and drawing
+   * all of it shows a transcript with a few beliefs lost inside it. `knowledge`
+   * (the default) shows what the brain worked out plus the game it came from and
+   * the turn it was derived from; `all` adds the episodic layer.
+   */
+  graph(limit = 250, focus: 'knowledge' | 'all' = 'knowledge'): { nodes: GraphNode[]; edges: GraphEdge[] } {
+    type Row = { id: string; label: string; text: string; closed: boolean };
+    const shape = `RETURN coalesce(n.id, n.key, n.text) AS id, labels(n)[0] AS label,
+                   coalesce(n.title, n.text, n.name, n.id) AS text,
+                   n.closedAt IS NOT NULL AS closed`;
+
+    const derived = this.store.all<Row>(
+      `MATCH (n) WHERE n:Fact OR n:Procedure OR n:Doctrine ${shape} LIMIT $limit`,
       { limit },
     );
-    const edges = this.store.all<{ source: string; target: string; type: string }>(
-      `MATCH (a)-[r]->(b)
-       WHERE (a:Session OR a:Episode OR a:Entity OR a:Fact OR a:Procedure OR a:Doctrine)
-         AND (b:Session OR b:Episode OR b:Entity OR b:Fact OR b:Procedure OR b:Doctrine)
-       RETURN coalesce(a.id, a.key, a.text) AS source,
-              coalesce(b.id, b.key) AS target, type(r) AS type
-       LIMIT $limit`,
-      { limit: limit * 3 },
+    // In the knowledge view only the games a belief came from, not every game the
+    // player ever sat in: fifteen unrelated sessions around two facts is noise
+    // wearing a graph costume.
+    const sessions = this.store.all<Row>(
+      focus === 'all'
+        ? `MATCH (n:Session) ${shape} LIMIT $limit`
+        : `MATCH (x)-[:IN_SESSION]->(n:Session)
+           WHERE x:Fact OR x:Procedure OR x:Doctrine
+           ${shape} LIMIT $limit`,
+      { limit },
     );
+
+    // The episodes and entities a belief points at: the citation and the subject.
+    const support = derived.length
+      ? this.store.all<Row>(
+          `MATCH (x)-[r]->(n)
+           WHERE (x:Fact OR x:Procedure OR x:Doctrine) AND (n:Episode OR n:Entity)
+           RETURN coalesce(n.id, n.key, n.text) AS id, labels(n)[0] AS label,
+                  coalesce(n.title, n.text, n.name, n.id) AS text,
+                  n.closedAt IS NOT NULL AS closed
+           LIMIT $limit`,
+          { limit },
+        )
+      : [];
+
+    const chosen = new Map<string, Row>();
+    for (const row of [...derived, ...sessions, ...support]) chosen.set(row.id, row);
+
+    if (focus === 'all') {
+      const rest = this.store.all<Row>(
+        `MATCH (n) WHERE n:Episode OR n:Entity ${shape} LIMIT $limit`,
+        { limit: Math.max(0, limit - chosen.size) },
+      );
+      for (const row of rest) chosen.set(row.id, row);
+    }
+
+    const nodes = [...chosen.values()];
+    const ids = nodes.map((node) => node.id);
+    // Ask for the edges between the nodes that were chosen, not for edges and then
+    // a filter: a campaign store has 10,000 MENTIONS edges, so "first N edges,
+    // then keep the ones you can draw" keeps nothing.
+    const edges = ids.length
+      ? this.store.all<{ source: string; target: string; type: string }>(
+          `MATCH (a)-[r]->(b)
+           WHERE coalesce(a.id, a.key, a.text) IN $ids AND coalesce(b.id, b.key) IN $ids
+           RETURN coalesce(a.id, a.key, a.text) AS source,
+                  coalesce(b.id, b.key) AS target, type(r) AS type
+           LIMIT $limit`,
+          { ids, limit: limit * 4 },
+        )
+      : [];
     return { nodes, edges };
   }
 

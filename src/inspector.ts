@@ -41,13 +41,15 @@ export function inspectorHtml(players: string[]): string {
 </style>
 </head>
 <body>
-<header>
+<header style="flex-wrap:wrap;gap:10px">
   <h1>Engram</h1>
   <span class="muted">memory inspector</span>
   <select id="player">${players.map((p) => `<option>${escapeHtml(p)}</option>`).join('')}</select>
   <button id="reload">reload</button>
-  <a id="demo" href="/demo/" title="A real game replayed, with this brain's recall beside it">Watch a game</a>
-  <span id="count" class="muted"></span>
+  <button id="fit" title="fit every node on screen">fit</button>
+  <label id="turns-label"><input type="checkbox" id="turns" /> show turns</label>
+  <a id="demo" href="/demo/" title="A real game replayed, with this brain's recall beside it" style="white-space:nowrap">Watch a game</a>
+  <span id="count" class="muted" style="white-space:nowrap"></span>
   <span id="legend">
     <span><i style="background:var(--doctrine)"></i>supersedes</span>
     <span><i style="background:var(--fact)"></i>fact</span>
@@ -74,13 +76,22 @@ function colour(label) { return getComputedStyle(document.documentElement).getPr
 
 async function load() {
   const player = playerSelect.value;
-  const res = await fetch('/v1/' + encodeURIComponent(player) + '/graph?limit=400');
+  // What the brain worked out, plus the game and the turn it came from. The
+  // episodic layer is a checkbox away, because 900 turns of bookkeeping drawn at
+  // the same weight as four facts is a transcript, not a picture of a memory.
+  const focus = document.getElementById('turns').checked ? 'all' : 'knowledge';
+  const res = await fetch('/v1/' + encodeURIComponent(player) + '/graph?limit=250&focus=' + focus);
   const data = await res.json();
   nodes = data.nodes.map((n, i) => ({ ...n, x: Math.cos(i * 2.399) * 120 + (Math.random() - .5) * 40,
                                       y: Math.sin(i * 2.399) * 120 + (Math.random() - .5) * 40, vx: 0, vy: 0 }));
   const byId = new Map(nodes.map((n) => [n.id, n]));
   edges = data.edges.filter((e) => byId.has(e.source) && byId.has(e.target));
-  document.getElementById('count').textContent = nodes.length + ' nodes · ' + edges.length + ' edges';
+  const derived = nodes.filter((n) => n.label === 'Fact' || n.label === 'Procedure' || n.label === 'Doctrine').length;
+  document.getElementById('count').textContent =
+    derived + ' worked out · ' + nodes.length + ' nodes · ' + edges.length + ' edges';
+  // Let the springs settle, then put everything on screen - and again while they
+  // are still spreading, because a view fitted at 700ms is stale by 2s.
+  for (const delay of [300, 1200, 2800]) setTimeout(fitView, delay);
   render();
 }
 
@@ -106,7 +117,11 @@ function render() {
     label.textContent = (n.text || n.id).slice(0, 34);
     label.setAttribute('dx', 8);
     label.setAttribute('dy', 3);
-    g.append(circle, label);
+    // A transparent disc, so a 4px dot is not a 4px target.
+    const hit = document.createElementNS(ns, 'circle');
+    hit.setAttribute('r', 11);
+    hit.setAttribute('fill', 'transparent');
+    g.append(hit, circle, label);
     // A click is a pointerdown and a pointerup in the same place. Attaching
     // a click listener on the node does not work here: the simulation moves every
     // node each frame, so the element under the cursor at pointerup is often the
@@ -136,11 +151,15 @@ function tick() {
       for (const b of nodes) {
         if (a === b) continue;
         const dx = a.x - b.x, dy = a.y - b.y;
-        const d2 = Math.max(64, dx * dx + dy * dy);
-        const f = 900 / d2;
-        a.vx += dx * f * 0.02; a.vy += dy * f * 0.02;
+        // 12px apart is a pile of overlapping labels, so the close-range push is
+        // much stronger than the inverse-square one that shapes the rest.
+        const d2 = Math.max(36, dx * dx + dy * dy);
+        const f = 2400 / d2;
+        const push = (dx / Math.sqrt(d2)) * Math.min(2.5, 40 / Math.sqrt(d2)) + dx * f;
+        const pushY = (dy / Math.sqrt(d2)) * Math.min(2.5, 40 / Math.sqrt(d2)) + dy * f;
+        a.vx += push * 0.05; a.vy += pushY * 0.05;
       }
-      a.vx -= a.x * 0.002; a.vy -= a.y * 0.002;
+      a.vx -= a.x * 0.0016; a.vy -= a.y * 0.0016;
     }
     for (const e of edges) {
       const a = nodes.find((n) => n.id === e.source), b = nodes.find((n) => n.id === e.target);
@@ -153,8 +172,15 @@ function tick() {
     }
     for (const n of nodes) {
       if (drag && drag.node === n) { n.x = drag.x; n.y = drag.y; n.vx = 0; n.vy = 0; continue; }
+      // A weak pull toward the middle. Repulsion alone pushes a 250-node store
+      // thousands of pixels out, and a graph nobody can see is not a graph.
+      n.vx -= n.x * 0.0012; n.vy -= n.y * 0.0012;
       n.vx *= 0.85; n.vy *= 0.85;
       n.x += n.vx; n.y += n.vy;
+      // A soft fence. Repulsion alone spreads twenty nodes over three screens, and
+      // fitting that on screen makes every label two pixels tall.
+      const radius = Math.hypot(n.x, n.y);
+      if (radius > 380) { n.x *= 380 / radius; n.y *= 380 / radius; }
     }
   }
   const rect = svg.getBoundingClientRect();
@@ -167,6 +193,21 @@ function tick() {
   }
   for (const n of nodes) n.el.setAttribute('transform', 'translate(' + n.x + ',' + n.y + ')');
   frame = requestAnimationFrame(tick);
+}
+
+function fitView() {
+  if (nodes.length === 0) return;
+  const rect = svg.getBoundingClientRect();
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of nodes) {
+    minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x);
+    minY = Math.min(minY, n.y); maxY = Math.max(maxY, n.y);
+  }
+  const spanX = Math.max(80, maxX - minX + 80);
+  const spanY = Math.max(80, maxY - minY + 80);
+  view.k = Math.min(1.4, Math.max(0.55, Math.min(rect.width / spanX, rect.height / spanY)));
+  view.x = -(minX + maxX) / 2;
+  view.y = -(minY + maxY) / 2;
 }
 
 async function show(node) {
@@ -204,6 +245,8 @@ svg.addEventListener('pointerup', () => {
 svg.addEventListener('wheel', (ev) => { ev.preventDefault(); view.k = Math.min(4, Math.max(0.2, view.k * (ev.deltaY < 0 ? 1.1 : 0.9))); }, { passive: false });
 
 document.getElementById('reload').addEventListener('click', load);
+document.getElementById('fit').addEventListener('click', fitView);
+document.getElementById('turns').addEventListener('change', load);
 playerSelect.addEventListener('change', load);
 load();
 </script>

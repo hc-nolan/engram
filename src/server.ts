@@ -428,7 +428,8 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
         });
       }
       case 'GET graph': {
-        return send(response, 200, brain.graph(Number(url.searchParams.get('limit') ?? 400)));
+        const focus = url.searchParams.get('focus') === 'all' ? 'all' : 'knowledge';
+        return send(response, 200, brain.graph(Number(url.searchParams.get('limit') ?? 250), focus));
       }
       case 'GET stats': {
         return send(response, 200, { ...brain.stats(), llmUsage: LLM?.usage() ?? null });

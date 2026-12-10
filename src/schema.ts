@@ -122,6 +122,21 @@ CREATE (x:Doctrine {id: d.id, text: d.text, recordedAt: datetime($at)})
   -[:FROM]->(ep)`;
 
 /**
+ * Every derived node belongs to a game. `FROM` points at the episode it was
+ * derived from, which is the citation, but a fact read on its own should still
+ * answer "which game did you learn this in" - and a node with no edge at all is
+ * indistinguishable from a bug.
+ *
+ * The session is in the id (`proc/<session>/<seq>/<slug>`), so the link does not
+ * depend on the episode surviving a re-import.
+ */
+export const LINK_DERIVED = `
+UNWIND $links AS l
+MATCH (x) WHERE coalesce(x.id, x.key) = l.id
+MATCH (s:Session {id: l.session})
+MERGE (x)-[:IN_SESSION]->(s)`;
+
+/**
  * A correction closes its predecessor and links forward. Nothing is deleted, so
  * "what did the agent believe on turn 5" stays answerable.
  */
