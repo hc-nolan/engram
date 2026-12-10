@@ -673,6 +673,13 @@ async function loadGame(id) {
   el('scrub').value = '0';
   seekTo(0);
 
+  // A record played before run ids existed names no session, so its memory can
+  // only be scoped by the scenario and seed - which two runs of that seed share.
+  // Say so rather than letting the panel quietly mix them.
+  el('memory-note').textContent = record.session
+    ? ''
+    : 'this record predates run ids: its memory may include another game of the same seed';
+
   // Pair the game with the brain that remembers it, when one does.
   const entry = records.find((candidate) => candidate.id === id);
   const owner = await playerForSession(session, record.turns);
