@@ -65,3 +65,43 @@ test('a client can write, recall and read through the daemon', async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+/**
+ * An episode written through the daemon must keep its turn. The route dropped it
+ * for every live game, so "what happened in week 19" fell back to cosine and the
+ * nearest week won - a bug the import path could never show, because the CLI
+ * passes the field itself.
+ */
+test('an episode keeps the turn it was written for', async () => {
+  const { createEngramServer } = await import('../src/server.ts');
+
+  const server = createEngramServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/v1/turn-test/episode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        session: 'live-session',
+        id: 'live-session/t19',
+        kind: 'turn',
+        turn: 19,
+        text: 'Game-Turn 19: a convoy delivered 12000 tons',
+        entities: [],
+      }),
+    });
+    assert.equal(response.status, 200);
+
+    const recall = await fetch(`http://127.0.0.1:${port}/v1/turn-test/recall`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'what happened in week 19', session: 'live-session', limit: 3 }),
+    });
+    const body = (await recall.json()) as { block?: string };
+    assert.match(body.block ?? '', /12000/, 'the turn is found by its number, not by nearest meaning');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

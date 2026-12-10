@@ -221,7 +221,12 @@ export async function importRecord(brain: Brain, text: string): Promise<{ sessio
     decisions?: Decision[];
     events?: EngineEvent[];
   };
-  const sessionId = `${(record.scenario ?? 'game').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${record.seed ?? 0}`;
+  // A record names the session it was played in. Falling back to scenario+seed
+  // would make two runs of the same seed share one memory, which is exactly the
+  // collision the run id exists to prevent.
+  const sessionId =
+    (record as { session?: string }).session ??
+    `${(record.scenario ?? 'game').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${record.seed ?? 0}`;
   brain.startSession({ id: sessionId, scenario: record.scenario, seed: record.seed });
 
   const rows: EventRow[] = [];

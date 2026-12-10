@@ -338,6 +338,10 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
           kind: stringOr(body.kind),
           at: stringOr(body.at),
           seq: numberOr(body.seq),
+          // The turn is an identifier, not decoration: recall answers "what
+          // happened in week 19" by matching it, and an episode that arrives
+          // without one can only ever be found by similarity.
+          turn: numberOr(body.turn),
           text,
           entities: Array.isArray(body.entities) ? (body.entities as string[]) : [],
         });
