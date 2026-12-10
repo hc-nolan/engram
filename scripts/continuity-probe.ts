@@ -331,6 +331,8 @@ if (import.meta.main) {
     model,
     temperature: 0,
     maxTokens: 2000,
+    // A single letter is the whole answer; deliberation only burns the budget.
+    reasoningEffort: process.env.ENGRAM_LLM_REASONING ?? 'minimal',
     headers: JSON.parse(process.env.ENGRAM_LLM_HEADERS ?? '{}') as Record<string, string>,
   });
 

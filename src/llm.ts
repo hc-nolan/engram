@@ -28,6 +28,13 @@ export interface OpenAiLlmOptions {
   temperature?: number;
   timeoutMs?: number;
   maxTokens?: number;
+  /**
+   * How much a reasoning model may think before answering. Extraction wants a
+   * small JSON object and a judge does not need a page of deliberation to reach
+   * it: `minimal` measured 6 reasoning tokens where the default spent 500.
+   * Defaults to ENGRAM_LLM_REASONING, else `minimal`.
+   */
+  reasoningEffort?: string;
   /** Extra request headers: some gateways route by session id or vendor header. */
   headers?: Record<string, string>;
 }
@@ -39,6 +46,8 @@ export function openAiLlm(options: OpenAiLlmOptions): Llm {
     .replace(/\/$/, '')
     .replace(/\/chat\/completions$/, '');
   const timeout = options.timeoutMs ?? 60_000;
+  const reasoningEffort =
+    options.reasoningEffort ?? process.env.ENGRAM_LLM_REASONING ?? 'minimal';
   const usage: Usage = { calls: 0, promptTokens: 0, completionTokens: 0 };
 
   async function complete(system: string, user: string, jsonMode: boolean): Promise<string> {
@@ -53,6 +62,7 @@ export function openAiLlm(options: OpenAiLlmOptions): Llm {
         model: options.model,
         temperature: options.temperature ?? 0,
         max_tokens: options.maxTokens ?? 1200,
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
         messages: [
           { role: 'system', content: system },
