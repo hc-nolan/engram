@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 import { Brain } from './brain.ts';
@@ -15,6 +15,7 @@ import { secret } from './config.ts';
 import { hashingEmbedder, localEmbedder, openAiEmbedder, type Embedder } from './embed.ts';
 import { inspectorHtml } from './inspector.ts';
 import { League, resultFor, type GameResult, type Side } from './league.ts';
+import { Transcripts } from './transcripts.ts';
 import { openAiLlm, type Llm } from './llm.ts';
 
 const ROOT = process.env.ENGRAM_ROOT ?? resolve('players');
@@ -26,10 +27,90 @@ function league(): League {
 }
 const REPO = resolve(import.meta.dirname, '..');
 const DEMO = join(REPO, 'demo');
-/** The record the demo replays; any v2 record works. */
+/** The record the demo replays when nothing is chosen; any v2 record works. */
 const DEMO_RECORD = process.env.ENGRAM_DEMO_RECORD ?? join(REPO, 'stores/records/compass-3.json');
+/** Where the demo looks for other games to offer. */
+const DEMO_RECORDS = process.env.ENGRAM_DEMO_RECORDS ?? join(REPO, 'stores/records');
 const PORT = Number(process.env.ENGRAM_PORT ?? 4319);
 const HOST = process.env.ENGRAM_HOST ?? '127.0.0.1';
+
+/**
+ * The games the demo can replay. Read once per file change: a campaign record is
+ * 1.5 MB and the page asks for this list on every load.
+ */
+interface RecordEntry {
+  id: string;
+  title: string;
+  /** The memory session the game was played under, when the record names it. */
+  session?: string;
+  scenario: string;
+  seed: number;
+  turns: number;
+  winner: string | null;
+  events: number;
+  decisions: number;
+  players: string[];
+}
+
+const recordCache = new Map<string, { at: number; entry: RecordEntry }>();
+
+function listRecords(): RecordEntry[] {
+  if (!existsSync(DEMO_RECORDS)) return [];
+  return readdirSync(DEMO_RECORDS)
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => {
+      const path = join(DEMO_RECORDS, name);
+      const at = statSync(path).mtimeMs;
+      const cached = recordCache.get(name);
+      if (cached && cached.at === at) return cached.entry;
+      try {
+        const record = JSON.parse(readFileSync(path, 'utf8')) as {
+          scenario?: string;
+          seed?: number;
+          turns?: number;
+          horizon?: number;
+          winner?: string | null;
+          events?: unknown[];
+          decisions?: unknown[];
+          allied?: { name?: string };
+          axis?: { name?: string };
+        };
+        if (!Array.isArray(record.events) || typeof record.seed !== 'number') return undefined;
+        const entry: RecordEntry = {
+          id: name,
+          title: `${record.scenario ?? 'game'} — seed ${record.seed ?? 0}`,
+          scenario: record.scenario ?? 'game',
+          seed: record.seed ?? 0,
+          turns: record.turns ?? record.horizon ?? 0,
+          winner: record.winner ?? null,
+          events: record.events?.length ?? 0,
+          decisions: record.decisions?.length ?? 0,
+          session: (record as { session?: string }).session,
+          players: [record.allied?.name, record.axis?.name].filter((n): n is string => Boolean(n)),
+        };
+        recordCache.set(name, { at, entry });
+        return entry;
+      } catch {
+        return undefined;
+      }
+    })
+    .filter((entry): entry is RecordEntry => Boolean(entry))
+    .sort((a, b) => b.turns - a.turns || a.id.localeCompare(b.id));
+}
+
+/**
+ * Every player with a store on disk, not only the ones this process has opened.
+ * `/v1/players` used to list the in-memory map, so a fresh daemon claimed there
+ * were no players at all until someone happened to recall from one.
+ */
+function listPlayers(): string[] {
+  const onDisk = existsSync(ROOT)
+    ? readdirSync(ROOT, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && existsSync(join(ROOT, entry.name, 'graph.rl')))
+        .map((entry) => entry.name)
+    : [];
+  return [...new Set([...onDisk, ...brains.keys()])].sort();
+}
 
 /** One brain per player, opened on first use. */
 const brains = new Map<string, Brain>();
@@ -134,18 +215,54 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
   if (url.pathname === '/demo' || url.pathname === '/demo/') {
     return sendFile(response, join(DEMO, 'index.html'));
   }
+  if (url.pathname === '/demo/data/records.json') {
+    return send(response, 200, { records: listRecords() });
+  }
+  if (url.pathname.startsWith('/demo/data/record/')) {
+    const name = decodeURIComponent(url.pathname.slice('/demo/data/record/'.length));
+    const entry = listRecords().find((candidate) => candidate.id === name);
+    if (!entry) return send(response, 404, { error: 'no such record' });
+    return sendFile(response, join(DEMO_RECORDS, entry.id));
+  }
   if (url.pathname.startsWith('/demo/')) {
     const name = url.pathname.slice('/demo/'.length);
-    if (name === 'data/game.json') return sendFile(response, DEMO_RECORD);
+    if (name === 'data/game.json') {
+      const first = listRecords()[0];
+      return sendFile(response, first ? join(DEMO_RECORDS, first.id) : DEMO_RECORD);
+    }
     const file = resolve(DEMO, name);
     if (!file.startsWith(DEMO)) return send(response, 403, { error: 'not found' });
     return sendFile(response, file);
   }
   if (url.pathname === '/health') {
-    return send(response, 200, { ok: true, players: [...brains.keys()], embedder: EMBEDDER?.id ?? null, llm: LLM?.id ?? null });
+    return send(response, 200, { ok: true, players: listPlayers(), embedder: EMBEDDER?.id ?? null, llm: LLM?.id ?? null });
   }
   if (url.pathname === '/v1/players') {
-    return send(response, 200, { players: [...brains.keys()] });
+    return send(response, 200, { players: listPlayers() });
+  }
+  // Which player remembers a session. Answered from the transcript stores on
+  // disk, because a brain is only "known" here once something has opened it -
+  // the demo asking about a game it has not touched yet would otherwise be told
+  // nobody has ever played it.
+  if (url.pathname === '/v1/find') {
+    const session = url.searchParams.get('session');
+    if (!session) return send(response, 400, { error: 'session is required' });
+    const turns = Number(url.searchParams.get('turns') ?? NaN);
+    const found: Array<{ player: string; turns: number | null }> = [];
+    for (const player of listPlayers()) {
+      const path = join(ROOT, player, 'transcripts.sqlite');
+      if (!existsSync(path)) continue;
+      try {
+        const transcripts = Transcripts.open(path);
+        const match = transcripts.sessions().find((row) => row.id === session);
+        transcripts.close();
+        if (match) found.push({ player, turns: match.turns ?? null });
+      } catch {
+        // A store written by an older version is not a reason to fail the lookup.
+      }
+    }
+    const exact = Number.isFinite(turns) ? found.filter((entry) => entry.turns === turns) : found;
+    return send(response, 200, { players: (exact.length > 0 ? exact : found).map((entry) => entry.player) });
   }
 
   // The league: one store at the root, one node per finished game.

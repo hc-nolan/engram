@@ -288,10 +288,15 @@ export function createMap(canvas) {
     if (!hexes || hexes.length === 0) return;
     const { width, height } = canvas.getBoundingClientRect();
     const pts = hexes.map((h) => axialToPixel(h.q, h.r, 1));
-    const minX = Math.min(...pts.map((p) => p.x));
-    const maxX = Math.max(...pts.map((p) => p.x));
-    const minY = Math.min(...pts.map((p) => p.y));
-    const maxY = Math.max(...pts.map((p) => p.y));
+    // Trim the outliers: one unit detached from the front would otherwise set
+    // the bounds and the camera would frame the empty desert between them.
+    const trim = (values, fraction) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const skip = Math.floor(sorted.length * fraction);
+      return [sorted[Math.min(skip, sorted.length - 1)], sorted[Math.max(0, sorted.length - 1 - skip)]];
+    };
+    const [minX, maxX] = trim(pts.map((p) => p.x), 0.15);
+    const [minY, maxY] = trim(pts.map((p) => p.y), 0.15);
     const pad = 120;
     const spanX = Math.max(4, maxX - minX + 2);
     const spanY = Math.max(4, maxY - minY + 2);

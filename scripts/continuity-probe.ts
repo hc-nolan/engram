@@ -39,6 +39,8 @@ interface Record {
   seed: number;
   turns: number;
   winner: Side | null;
+  /** The memory session the game was played under, when the record names it. */
+  session?: string;
   events: ProbeEvent[];
 }
 
@@ -244,12 +246,21 @@ const CONDITIONS: Condition[] = [
 ];
 
 /** Ask the memory service what it remembers about this question. */
-async function recallBlock(url: string, player: string, mode: Mode, query: string): Promise<string> {
+async function recallBlock(
+  url: string,
+  player: string,
+  mode: Mode,
+  query: string,
+  session?: string,
+): Promise<string> {
   if (mode === 'off') return '';
   const response = await fetch(`${url.replace(/\/$/, '')}/v1/${encodeURIComponent(player)}/recall`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ query, mode, limit: 8 }),
+    // Scoped to the game being asked about: "week 19" exists in every game this
+    // player has ever played, so an unscoped question is answered from whichever
+    // game ranks highest.
+    body: JSON.stringify({ query, mode, limit: 8, session }),
   });
   if (!response.ok) return '';
   const body = (await response.json()) as { block?: string };
@@ -296,6 +307,16 @@ if (import.meta.main) {
   const url = args.url ?? 'http://127.0.0.1:4319';
   const record = JSON.parse(readFileSync(recordPath, 'utf8')) as Record;
   const items = buildItems(record, Number(args.checkpoints ?? 5));
+  // The record names its own session; older records only had scenario+seed, and
+  // a replay of the same seed now gets a different id, so guessing is a last
+  // resort rather than the rule.
+  const sessionId =
+    args.session ??
+    record.session ??
+    `${record.scenario
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')}--${record.seed}`;
 
   const baseUrl = process.env.ENGRAM_LLM_URL;
   const model = process.env.ENGRAM_LLM_MODEL ?? 'glm-5.3-flash';
@@ -319,7 +340,7 @@ if (import.meta.main) {
     let correct = 0;
     const byKind = new Map<string, { n: number; ok: number }>();
     for (const item of items) {
-      const memory = await recallBlock(url, player, condition.mode, item.question);
+      const memory = await recallBlock(url, player, condition.mode, item.question, sessionId);
       const chosen = await answer(llm, item, memory);
       const ok = chosen === item.answer;
       if (ok) correct += 1;
@@ -340,7 +361,7 @@ if (import.meta.main) {
   }
 
   if (args.out) {
-    writeFileSync(args.out, JSON.stringify({ record: recordPath, player, model, items, results }, null, 2));
+    writeFileSync(args.out, JSON.stringify({ record: recordPath, player, model, sessionId, items, results }, null, 2));
     console.log(`\nwrote ${args.out}`);
   }
 }

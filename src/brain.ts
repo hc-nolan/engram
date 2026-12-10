@@ -208,10 +208,10 @@ export class Brain {
           seq: number | null;
         }>(
           `MATCH (e:Episode)
-           WHERE e.turn IN $turns
+           WHERE e.turn IN $turns AND ($session IS NULL OR e.session = $session)
            RETURN e.text AS text, e.id AS id, e.session AS session, e.seq AS seq, e.turn AS turn
            ORDER BY e.turn`,
-          { turns },
+          { turns, session: input.session ?? null },
         );
         rows.forEach((row, index) => {
           if (!row.text) return;
@@ -273,7 +273,7 @@ export class Brain {
           // Episodes answer "what happened in week 19", which is a continuity
           // question with no entity in it. They were unreachable by vector, so the
           // distilled tier looked useless next to raw transcripts.
-          ...this.vectorEpisodes(vector, limit * 2),
+          ...this.vectorEpisodes(vector, limit * 2, input.session),
         ];
         // A neighbour below the embedder's floor is not about the query: without
         // this, every recall returns the three facts that exist, whatever was
@@ -335,15 +335,17 @@ export class Brain {
    * episodes without embeddings, and one empty index must not take the other two
    * down with it.
    */
-  private vectorEpisodes(vector: number[], k: number): VectorRow[] {
+  private vectorEpisodes(vector: number[], k: number, session?: string): VectorRow[] {
     try {
       return this.store.all<VectorRow>(
         `MATCH (e:Episode)
-         SEARCH e IN (VECTOR INDEX episode_embedding FOR $vector WHERE e.closedAt IS NULL LIMIT $k) SCORE AS score
+         SEARCH e IN (VECTOR INDEX episode_embedding FOR $vector
+                      WHERE e.closedAt IS NULL AND ($session IS NULL OR e.session = $session)
+                      LIMIT $k) SCORE AS score
          RETURN 'Episode' AS kind, e.text AS text, e.id AS id,
                 [] AS steps, [] AS caveats,
                 e.session AS session, e.seq AS seq, score`,
-        { vector, k },
+        { vector, k, session: session ?? null },
       );
     } catch {
       return [];

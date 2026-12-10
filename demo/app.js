@@ -10,14 +10,17 @@
 import { createCharts } from './charts.js';
 import { createMap } from './map.js';
 
-const PLAYER = new URLSearchParams(location.search).get('player') ?? 'axis-01';
+const params = new URLSearchParams(location.search);
+let PLAYER = params.get('player') ?? 'axis-01';
 const SIDES = { Allied: '#5b8ff9', Axis: '#e08a4b' };
 
 const el = (id) => document.getElementById(id);
 const hexKey = (h) => (h ? `${h.q},${h.r}` : null);
 
 const scene = await fetch('./data/scene.json').then((r) => r.json());
-const record = await fetch('./data/game.json').then((r) => r.json());
+
+/** One game can be swapped for another without reloading the page. */
+let record = null;
 
 // ---- rows, in the order the importer writes them --------------------------
 
@@ -63,8 +66,10 @@ function eventText(event) {
   }
 }
 
-const rows = [];
-{
+let rows = [];
+
+function buildRows() {
+  rows = [];
   let seq = 0;
   for (const decision of record.decisions ?? []) {
     for (const rejected of decision.rejected ?? []) {
@@ -131,14 +136,14 @@ function weeklySeries() {
   return data;
 }
 
-const charts = createCharts(el('charts'), weeklySeries());
+let charts = null;
 
 // ---- state ---------------------------------------------------------------
 
 const map = createMap(el('map'));
 map.load(scene);
 
-const startUnits = new Map(
+let startUnits = new Map(
   scene.units.map((u) => [u.id, { id: u.id, name: u.name, side: u.side, strength: u.strength, kind: u.kind, hex: u.hex }]),
 );
 let units = new Map();
@@ -240,9 +245,26 @@ function seekTo(index) {
 
 // ---- memory --------------------------------------------------------------
 
-const session = `${(record.scenario ?? 'game').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${record.seed ?? 0}`;
+/**
+ * The session id the harness writes for a game: `<scenario slug>--<seed>`. Ask
+ * about the wrong one and recall happily answers from a different game's week 19.
+ */
+function sessionFor(game) {
+  // The record knows which session it was played under; the slug is a fallback
+  // for records written before that field existed.
+  if (game.session) return game.session;
+  const slug = (game.scenario ?? 'game')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `${slug}--${game.seed ?? 0}`;
+}
+let session = '';
 const memoryCache = new Map();
 let memoryTurn = null;
+/** What the memory panel is currently showing, so the player picker can refresh it. */
+let currentTurn = null;
+let currentSide = null;
 
 function queryFor(turn, side) {
   // Shaped like the harness's own query ("turn N <side> <unit names>"), with the
@@ -283,8 +305,11 @@ async function refreshMemory(turn, side) {
       body: JSON.stringify({ query, entities, session, limit: 6 }),
     });
     const recall = await response.json();
-    if (memoryTurn !== key) return; // a seek outran this response
     memoryCache.set(key, recall);
+    // A seek can outrun a response during playback. Show what came back and say
+    // which week it is about, rather than blanking the panel every time the
+    // replay overtakes the network.
+    el('memory-sub').textContent = `${PLAYER} · week ${turn}`;
     renderMemory(recall, turn, side);
   } catch (error) {
     el('memory-body').innerHTML = `<p class="empty">The brain is not answering: ${escapeHtml(error.message)}</p>`;
@@ -424,7 +449,9 @@ function escapeHtml(text) {
 
 // ---- chrome --------------------------------------------------------------
 
-let follow = false;
+// The campaign is 20,406 hexes: framing all of Libya shows a continent and no war.
+// Following the front is the default, and "whole map" is one click away.
+let follow = true;
 let lastChartTurn = null;
 let lastFrameTurn = null;
 let lastFrameRow = 0;
@@ -451,9 +478,11 @@ function followHexes() {
 }
 
 function render() {
+  // The animation loop starts before the first record arrives.
+  if (!record) return;
   const row = rows[Math.max(0, applied - 1)];
   const turn = row?.turn ?? 1;
-  el('where').textContent = `week ${turn} of ${record.horizon ?? scene.horizon} · ${row?.side ?? ''}`;
+  el('where').textContent = `week ${turn} of ${record.turns ?? record.horizon ?? scene.horizon} · ${row?.side ?? ''}`;
   const position = Math.max(0, applied - 1);
   const scrub = el('scrub');
   if (document.activeElement !== scrub) scrub.value = String(position);
@@ -461,7 +490,8 @@ function render() {
   const hud = el('ticker');
   hud.textContent = row?.text ?? '';
   hud.className = `ticker ${row?.kind === 'refusal' ? 'refusal' : ''}`;
-  el('scenario').textContent = scene.scenario;
+  currentTurn = turn;
+  currentSide = row?.side ?? null;
   // A camera that follows the counters beats a camera that shows all of Libya:
   // at 2,000 hexes the war is a thin strip of coast.
   if (follow && (turn !== lastFrameTurn || applied - lastFrameRow > 12)) {
@@ -473,7 +503,7 @@ function render() {
   map.render({ units: [...units.values()], marks, clock: performance.now() });
   if (turn !== lastChartTurn) {
     lastChartTurn = turn;
-    charts.render(turn);
+    charts?.render(turn);
   }
   if (turn !== memoryTurn) {
     refreshMemory(turn, row?.side);
@@ -547,9 +577,12 @@ window.addEventListener('keydown', (event) => {
   event.preventDefault();
   setPlaying(!playing);
 });
+function cameraLabel() {
+  el('camera').textContent = follow ? 'follow the front' : 'whole map';
+}
 el('camera').addEventListener('click', () => {
   follow = !follow;
-  el('camera').textContent = follow ? 'follow the front' : 'whole map';
+  cameraLabel();
   if (follow) lastFrameTurn = null;
   if (!follow) map.fit();
 });
@@ -585,10 +618,164 @@ window.__demo = {
   speed: (s) => { speed = s; },
 };
 
+/**
+ * Which player's memory holds this game. A record does not name its memory (the
+ * harness's player id is `<prefix><seat>`), so ask the service: a player answers
+ * if the session is in its transcript store. Without this the panel shows the
+ * right game next to the wrong brain and reports "nothing", which looks like a
+ * memory failure rather than a pairing mistake.
+ */
+const playerForSessionCache = new Map();
+async function playerForSession(id, turns) {
+  if (playerForSessionCache.has(id)) return playerForSessionCache.get(id);
+  // One request: the service reads the transcript stores on disk, including
+  // players this daemon has not opened yet.
+  const query = `session=${encodeURIComponent(id)}${turns == null ? '' : `&turns=${turns}`}`;
+  const found = await fetch(`/v1/find?${query}`)
+    .then((r) => r.json())
+    .then((body) => body.players?.[0] ?? null)
+    .catch(() => null);
+  playerForSessionCache.set(id, found);
+  return found;
+}
+
+/** Rebuild everything that depends on the record: rows, charts, timeline, roster. */
+async function loadGame(id) {
+  setPlaying(false);
+  const url = id ? `./data/record/${encodeURIComponent(id)}` : './data/game.json';
+  record = await fetch(url).then((r) => r.json());
+  session = sessionFor(record);
+  memoryCache.clear();
+  memoryTurn = null;
+  lastChartTurn = null;
+  buildRows();
+  charts = createCharts(el('charts'), weeklySeries());
+  buildWeeks();
+  memoryCache.clear();
+  applied = 0;
+  lastFrameTurn = null;
+  el('scrub').max = String(Math.max(0, rows.length - 1));
+  el('scrub').value = '0';
+  seekTo(0);
+
+  // Pair the game with the brain that remembers it, when one does.
+  const owner = await playerForSession(session, record.turns);
+  if (owner && owner !== PLAYER) {
+    PLAYER = owner;
+    el('memory-player').value = owner;
+    memoryCache.clear();
+    memoryTurn = null;
+    refreshMemory(currentTurn, currentSide);
+  }
+}
+
+/** One tick per turn boundary, placed where that turn's first row sits. */
+function buildWeeks() {
+  const weeks = el('weeks');
+  weeks.innerHTML = '';
+  let lastTurn = null;
+  rows.forEach((row, index) => {
+    if (row.turn == null || row.turn === lastTurn) return;
+    lastTurn = row.turn;
+    const tick = document.createElement('i');
+    tick.style.left = `${(index / Math.max(1, rows.length - 1)) * 100}%`;
+    tick.title = `week ${row.turn}`;
+    weeks.appendChild(tick);
+  });
+}
+
+/**
+ * The players table, read from the memory service: every finished game is a node
+ * and every player a `PLAYED` edge into it, so this is a query over the store the
+ * rest of the page is keeping notes in.
+ */
+const LEAGUE_COLUMNS = [
+  ['player', 'player'],
+  ['modes', 'memory'],
+  ['games', 'games'],
+  ['wins', 'wins'],
+  ['orders', 'orders'],
+  ['refused', 'refused'],
+  ['blocks', 'recalled'],
+  ['learned', 'learned'],
+];
+
+async function renderLeague() {
+  const table = el('league-table');
+  try {
+    const { rows: leagueRows } = await fetch('/v1/league').then((r) => r.json());
+    if (!leagueRows?.length) {
+      el('league-note').textContent = 'No finished games have been recorded yet.';
+      table.innerHTML = '';
+      return;
+    }
+    el('league-note').textContent = `${leagueRows.length} players`;
+    const head = LEAGUE_COLUMNS.map(([, label]) => `<th>${escapeHtml(label)}</th>`).join('');
+    const body = leagueRows
+      .map((row) => {
+        const cells = LEAGUE_COLUMNS.map(([key]) => {
+          if (key === 'modes') return (row.modes ?? []).join(', ') || '—';
+          if (key === 'blocks') return `${row.blocks}/${row.recalls}`;
+          return String(row[key] ?? 0);
+        })
+          .map((value, index) => {
+            const dim = index > 2 && index !== 6 ? '' : '';
+            return `<td class="${dim}">${escapeHtml(value)}</td>`;
+          })
+          .join('');
+        const mine = row.player === PLAYER ? ' class="mine"' : '';
+        return `<tr${mine}>${cells}</tr>`;
+      })
+      .join('');
+    table.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  } catch (error) {
+    el('league-note').textContent = `The league is not answering: ${error.message}`;
+  }
+}
+
+async function bootPickers() {
+  // Whose memory, first: loading a game may switch the panel to the player that
+  // actually remembers it, which needs the chooser to exist already.
+  const players = await fetch('/v1/players')
+    .then((r) => r.json())
+    .then((body) => body.players ?? [])
+    .catch(() => []);
+  const chooser = el('memory-player');
+  chooser.innerHTML = players.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+  if (players.includes(PLAYER)) chooser.value = PLAYER;
+  else if (players.length > 0) PLAYER = players[0];
+  chooser.addEventListener('change', () => {
+    PLAYER = chooser.value;
+    memoryCache.clear();
+    memoryTurn = null;
+    refreshMemory(currentTurn, currentSide);
+    renderLeague();
+  });
+
+  // Then the games: the page replays the longest one unless the URL names another.
+  const list = await fetch('./data/records.json')
+    .then((r) => r.json())
+    .catch(() => ({ records: [] }));
+  const games = list.records ?? [];
+  const picker = el('game');
+  picker.innerHTML = games
+    .map((entry) => {
+      const result = entry.winner ? `${entry.winner} won` : 'unfinished';
+      return `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.title)} · ${entry.turns} weeks · ${escapeHtml(result)}</option>`;
+    })
+    .join('');
+  const wanted = params.get('game') ?? games[0]?.id ?? null;
+  if (wanted && games.some((entry) => entry.id === wanted)) picker.value = wanted;
+  picker.addEventListener('change', () => loadGame(picker.value));
+  await loadGame(picker.value || null);
+
+  renderLeague();
+}
+
 buildSpeedButtons();
+cameraLabel();
 loadLearned();
-loadPlayers();
-seekTo(0);
+bootPickers();
 setPlaying(false);
 requestAnimationFrame((now) => {
   lastFrame = now;
