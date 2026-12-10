@@ -200,12 +200,15 @@ landed in a given week, which unit was lost, how many orders were refused and wh
 stood), shuffles them deterministically, and asks each arm for an answer. Score is correct answers
 against the record:
 
-| arm | correct of 17 |
+| arm | correct of 16 |
 | --- | --- |
-| no memory | 3 |
-| transcripts (raw log, searched) | 11 |
-| graph (entities, facts, procedures, episodes) | **16** |
-| both | 16 |
+| no memory | 6 |
+| transcripts (raw log, searched) | 12 |
+| graph (entities, facts, procedures, episodes) | **15** |
+| both | 15 |
+
+(Measured on the committed 111-turn campaign, seed 7, after the fourth fix below. The probe skips
+the one question it generates that the record cannot answer, which is why it is 16 items.)
 
 The raw log is better than nothing and worse than a graph, which is the expected shape: a search
 over 5,000 events finds the line but not the answer. Four things had to be fixed before the graph
@@ -225,6 +228,12 @@ arm got there, and each one is a general lesson rather than a CNA quirk:
    "week 19" (0.700 vs 0.639) — a week number is an identifier, and asking an embedding to rediscover
    a number is a category error. Episodes store their turn, and recall matches
    `(?:week|turn)\s*(\d+)` directly, falling back to similarity for everything else.
+5. **A field the transport drops is a field that does not exist.** Identifier recall was written,
+   tested through the importer, and dead in every live game: the daemon's `/episode` route never read
+   `turn` off the request, so all 939 episodes of a finished campaign had `turn: null`. The importer
+   passes the field itself, which is why the probe looked healthy and the games did not — a reminder
+   that a path exercised only by the test fixture proves nothing about the path in production. Two
+   tests now cover the route, not the importer.
 
 Two negative results are worth as much as the positive one.
 
