@@ -571,8 +571,26 @@ function buildSpeedButtons() {
 }
 
 window.addEventListener('resize', () => {
+  map.resize();
   if (!follow) map.fit();
 });
+
+// The window is not the only thing that changes the stage's size: the charts and
+// the league table fill in after the first paint, and the map row shrinks under a
+// canvas that still has the old drawing buffer. Watch the box, not the window.
+if ('ResizeObserver' in window) {
+  const stage = document.querySelector('.stage');
+  if (stage) {
+    let last = '';
+    new ResizeObserver(() => {
+      const box = `${stage.clientWidth}x${stage.clientHeight}`;
+      if (box === last) return;
+      last = box;
+      map.resize();
+      if (!follow) map.fit();
+    }).observe(stage);
+  }
+}
 
 el('play').addEventListener('click', () => setPlaying(!playing));
 window.addEventListener('keydown', (event) => {

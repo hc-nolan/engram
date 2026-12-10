@@ -107,8 +107,15 @@ function render() {
     label.setAttribute('dx', 8);
     label.setAttribute('dy', 3);
     g.append(circle, label);
-    g.addEventListener('click', () => show(n));
-    g.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); drag = { node: n, ...toWorld(ev) }; });
+    // A click is a pointerdown and a pointerup in the same place. Attaching
+    // a click listener on the node does not work here: the simulation moves every
+    // node each frame, so the element under the cursor at pointerup is often the
+    // background, and the browser never fires a click at all. Track the gesture
+    // instead - a press that did not move selects, one that moved drags.
+    g.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+      drag = { node: n, ...toWorld(ev), moved: false, at: performance.now() };
+    });
     camera.appendChild(g);
     n.el = g;
   }
@@ -180,10 +187,20 @@ function escapeHtml(text) { return String(text).replace(/[&<>"]/g, (c) => ({ '&'
 svg.addEventListener('pointerdown', (ev) => { drag = { pan: true, x: ev.clientX - view.x * view.k, y: ev.clientY - view.y * view.k }; });
 svg.addEventListener('pointermove', (ev) => {
   if (!drag) return;
-  if (drag.node) { const p = toWorld(ev); drag.x = p.x; drag.y = p.y; }
+  if (drag.node) {
+    const p = toWorld(ev);
+    if (Math.hypot(p.x - drag.x, p.y - drag.y) > 3) drag.moved = true;
+    drag.x = p.x;
+    drag.y = p.y;
+  }
   else if (drag.pan) { view.x = (ev.clientX - drag.x) / view.k; view.y = (ev.clientY - drag.y) / view.k; }
 });
-svg.addEventListener('pointerup', () => { drag = null; });
+svg.addEventListener('pointerup', () => {
+  // Select on a press that stayed put: the node is the thing the reader aimed at,
+  // even if the simulation has since moved it a pixel.
+  if (drag?.node && !drag.moved && performance.now() - drag.at < 800) show(drag.node);
+  drag = null;
+});
 svg.addEventListener('wheel', (ev) => { ev.preventDefault(); view.k = Math.min(4, Math.max(0.2, view.k * (ev.deltaY < 0 ? 1.1 : 0.9))); }, { passive: false });
 
 document.getElementById('reload').addEventListener('click', load);

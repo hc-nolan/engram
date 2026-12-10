@@ -114,6 +114,20 @@ function listRecords(): RecordEntry[] {
  * `/v1/players` used to list the in-memory map, so a fresh daemon claimed there
  * were no players at all until someone happened to recall from one.
  */
+/** Players on disk, the most recently played first. */
+function playersByActivity(): string[] {
+  const players = listPlayers();
+  const when = (player: string) => {
+    try {
+      return statSync(join(ROOT, player, 'graph.rl')).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+  const ordered = [...players].sort((a, b) => when(b) - when(a) || a.localeCompare(b));
+  return ordered.length > 0 ? ordered : [...brains.keys()];
+}
+
 function listPlayers(): string[] {
   const onDisk = existsSync(ROOT)
     ? readdirSync(ROOT, { withFileTypes: true })
@@ -217,8 +231,11 @@ async function route(request: IncomingMessage, response: ServerResponse): Promis
   const parts = url.pathname.split('/').filter(Boolean);
 
   if (url.pathname === '/' || url.pathname === '/index.html') {
-    const players = [...brains.keys()];
-    return sendHtml(response, 200, inspectorHtml(players.length > 0 ? players : ['axis-01']));
+    // Every player on disk, most recently written first: the inspector opens on
+    // the brain that was last played, not on whichever empty store sorts first.
+    // `brains` alone only knows what this process has opened, which on a fresh
+    // daemon is nothing - the page then showed an empty graph and read as broken.
+    return sendHtml(response, 200, inspectorHtml(playersByActivity()));
   }
   // The demo app: a replay of a real game with the brain's recall beside it.
   // Served from the same origin as the API so the page needs no CORS and no
