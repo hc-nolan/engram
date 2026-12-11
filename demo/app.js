@@ -30,67 +30,17 @@ let commentator = null;
 
 // ---- rows, in the order the importer writes them --------------------------
 
-function describeAction(action) {
-  if (!action) return 'an action';
-  switch (action.type) {
-    case 'move': {
-      const to = action.path?.[action.path.length - 1];
-      return `move unit ${action.unit} to ${hexKey(to)}`;
-    }
-    case 'attack':
-      return `attack unit ${action.target} with unit ${action.attacker}`;
-    case 'airRecon':
-      return `recon ${hexKey(action.target)} with squadron ${action.squadron}`;
-    case 'bomb':
-      return `bomb ${hexKey(action.target)} with squadron ${action.squadron}`;
-    case 'endTurn':
-      return 'end the turn';
-    default:
-      return String(action.type ?? 'an action').replace(/([A-Z])/g, ' $1').toLowerCase();
-  }
-}
-
-function eventText(event) {
-  const h = (v) => (v ? `${v.q},${v.r}` : '?');
-  switch (event.type) {
-    case 'convoy': return `Axis convoy delivered ${event.tons} tons`;
-    case 'evaporation': return `${event.subject} lost ${event.amount} fuel to evaporation (${event.rate_percent}% a week)`;
-    case 'pasta': return `${event.name}: ${event.note}`;
-    case 'supply': return `${event.name} is ${event.status}`;
-    case 'move': return `unit ${event.unit} moved ${h(event.from)}→${h(event.to)} (${event.mp_spent} mp, ${event.fuel_spent} fuel)`;
-    case 'attack': return `unit ${event.attacker} attacked ${event.defender} → ${event.result} (losses ${event.attacker_losses}/${event.defender_losses})`;
-    case 'retreat': return `unit ${event.unit} retreated ${h(event.from)}→${h(event.to)}`;
-    case 'elimination': return `${event.name} was destroyed`;
-    case 'airRecon': return `recon of ${h(event.target)} revealed ${event.revealed?.length ?? 0} units`;
-    case 'bomb': return `bombing of ${h(event.target)} cost ${event.supply_hit} supply`;
-    case 'airCombat': return `air combat: ${event.attacker} vs ${event.defender}`;
-    case 'reinforcement': return `${event.name} arrived at ${h(event.hex)}`;
-    case 'illegalAction': return `illegal action refused: ${event.error}`;
-    case 'victory': return `${event.side} won`;
-    case 'gameOver': return 'the game ended';
-    default: return null;
-  }
-}
-
 let rows = [];
 
 /**
- * The playable timeline. `story.rows` owns the order and drops the refusals the
- * engine logs twice; this only turns each row into the sentence the ticker and
- * the feed show.
+ * The playable timeline, taken as `story.rows` hands it over.
+ *
+ * One row per row the importer writes, in that order — a citation is an index
+ * into this array — so nothing is filtered here. The rows are already sentenced
+ * by `demo/story.js`, which mirrors `src/transcript.ts`.
  */
 function buildRows() {
-  rows = story.rows
-    .map((row) => {
-      if (row.kind === 'refusal') {
-        return { ...row, text: `${row.side} tried ${describeAction(row.action)} and the rules refused it: ${row.error}` };
-      }
-      if (row.kind === 'turn') {
-        return { ...row, text: `${row.side} ended the turn${row.implicit ? ' (forced by the engine)' : ''}` };
-      }
-      return { ...row, text: eventText(row.payload) };
-    })
-    .filter((row) => row.text);
+  rows = story.rows.map((row) => ({ ...row }));
 }
 
 // ---- the game by the numbers ---------------------------------------------
@@ -109,7 +59,9 @@ function weeklySeries() {
   for (const row of rows) {
     const week = row.turn ?? 1;
     if (row.kind === 'refusal') {
-      add(data.refusals, row.side, week, 1);
+      // The same refusal is written twice (the rejected decision, then the
+      // engine's illegalAction event): count it once.
+      if (!row.duplicate) add(data.refusals, row.side, week, 1);
       continue;
     }
     const event = row.payload;
@@ -253,7 +205,7 @@ function queryFor(turn, side) {
   const entities = [];
   for (const row of recent) {
     const event = row.payload;
-    const action = row.payload?.action;
+    const action = row.action ?? row.payload?.action;
     for (const id of [event?.unit, event?.attacker, event?.defender, action?.unit, action?.attacker]) {
       if (id == null) continue;
       const unit = units.get(id);
@@ -555,7 +507,10 @@ function render() {
     lastChartTurn = turn;
     charts?.render(turn);
   }
-  if (turn !== memoryTurn) {
+  // `memoryTurn` is a `turn:side` key, not a turn: comparing it with the turn was
+  // true every frame, so the panel re-rendered at 60fps and the banner never faded.
+  const memoryKey = `${turn}:${row?.side ?? ''}`;
+  if (memoryKey !== memoryTurn) {
     refreshMemory(turn, row?.side);
     banner(turn, row?.side);
   }
@@ -654,20 +609,8 @@ el('camera').addEventListener('click', () => {
   if (follow) lastFrameTurn = null;
   if (!follow) map.fit();
 });
-el('scrub').max = String(rows.length - 1);
-// One tick per turn boundary, placed where that turn's first row sits.
-{
-  const weeks = el('weeks');
-  let lastTurn = null;
-  rows.forEach((row, index) => {
-    if (row.turn == null || row.turn === lastTurn) return;
-    lastTurn = row.turn;
-    const tick = document.createElement('i');
-    tick.style.left = `${(index / Math.max(1, rows.length - 1)) * 100}%`;
-    tick.title = `week ${row.turn}`;
-    weeks.appendChild(tick);
-  });
-}
+// The ticks are built per record by `buildWeeks`; `rows` is empty at boot, so a
+// tick pass here would place nothing and be silently useless.
 el('scrub').addEventListener('input', (e) => {
   setPlaying(false);
   seekTo(Number(e.target.value));
@@ -763,6 +706,7 @@ async function loadGame(id) {
     memoryCache.clear();
     memoryTurn = null;
     refreshMemory(currentTurn, currentSide);
+    loadPlayers();
     if (graphOpen) graph.load(PLAYER);
   }
 }
@@ -889,8 +833,11 @@ async function bootPickers() {
     PLAYER = chooser.value;
     memoryCache.clear();
     memoryTurn = null;
+    learnedNotes = [];
     refreshMemory(currentTurn, currentSide);
     renderLeague();
+    loadPlayers();
+    loadLearned();
     if (graphOpen) graph.load(PLAYER);
   });
 
@@ -956,6 +903,7 @@ el('commentary').addEventListener('click', (event) => {
 buildSpeedButtons();
 cameraLabel();
 loadLearned();
+loadPlayers();
 bootPickers();
 setPlaying(false);
 requestAnimationFrame((now) => {

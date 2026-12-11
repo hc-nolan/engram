@@ -75,6 +75,16 @@
       <div class="graph-bar">
         <h2>Memory graph</h2>
         <span class="muted graph-count"></span>
+        <!-- The inspector's legend, restored: without it the node colours are a
+             decoration nobody can read. -->
+        <span class="graph-legend">
+          <span><i class="sw fact"></i>fact</span>
+          <span><i class="sw procedure"></i>procedure</span>
+          <span><i class="sw doctrine"></i>doctrine</span>
+          <span><i class="sw episode"></i>turn</span>
+          <span><i class="sw entity"></i>entity</span>
+          <span><i class="sw supersedes"></i>supersedes</span>
+        </span>
         <label class="turn-toggle"><input type="checkbox" /> show turns</label>
         <button id="graph-fit" class="secondary">fit</button>
         <button id="graph-reload" class="secondary">reload</button>

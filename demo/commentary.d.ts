@@ -24,7 +24,7 @@ export interface Commentator {
   forWeek(turn: number): Broadcast | null;
 }
 
-export function createCommentator(story: { weeks: Week[] }): Commentator;
+export function createCommentator(story: { weeks: Week[]; opening?: Control }): Commentator;
 export function objectiveChanges(before: Control, after: Control): ObjectiveChange[];
 export function longestStandingGoal(week: Week, side: string): Goal | null;
 export function ordinal(n: number): string;

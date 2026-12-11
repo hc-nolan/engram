@@ -46,8 +46,6 @@ export function splitError(error) {
   return { code: text.slice(0, at).trim(), detail: text.slice(at + 1).trim() };
 }
 
-const DESTINATION_VERBS = { attack: 'attack', airRecon: 'recon', bomb: 'bomb' };
-
 function describeOrder(action, units, places) {
   if (!action) return 'an order';
   const unit = action.unit ?? action.attacker ?? action.squadron;
@@ -67,8 +65,7 @@ function describeOrder(action, units, places) {
     case 'bomb':
       return `${who} was ordered to bomb ${places.get(hexKey(action.target)) ?? hexKey(action.target) ?? 'a hex'}`;
     default: {
-      const verb = DESTINATION_VERBS[action.type] ?? String(action.type);
-      return `${who} was ordered to ${verb}`;
+      return `${who} was ordered to ${String(action.type)}`;
     }
   }
 }
@@ -101,37 +98,93 @@ export function placeNames(scene) {
 // ---- rows: the timeline the page plays ------------------------------------
 
 /**
- * The transcript the page plays, in the order the importer writes it: refusals
- * and turn-ends from the decisions, then the engine's events.
+ * The transcript the page plays, row for row with the one `import-record`
+ * writes (`src/transcript.ts`): a citation is an index into that list, so a row
+ * this file dropped or added would move every "go to the event" button onto the
+ * wrong event. `test/broadcast.test.ts` compares the two over a real record.
  *
- * `illegalAction` events are dropped because every one of them is also a
- * rejection on the decision that submitted it — drawing both put each refusal in
- * the feed twice, and made "14 refusals" read as 28.
+ * The engine also logs an `illegalAction` event for every refusal, which is the
+ * same refusal as the decision's rejection; those rows are kept for their index
+ * and marked `duplicate`, so the feed draws one and the counts count one.
  */
-export function buildRows(record) {
+export function buildRows(record, units = new Map(), places = new Map()) {
   const rows = [];
   let seq = 0;
+  let lastTurn = null;
+  const push = (row) => {
+    // A game's last row (`gameOver`) carries no turn: read the week off it and the
+    // final frame of every replay is week 1.
+    if (typeof row.turn === 'number') lastTurn = row.turn;
+    else row.turn = lastTurn;
+    rows.push({ seq: seq++, ...row });
+  };
+  const refusals = new Set();
   for (const decision of record.decisions ?? []) {
     for (const rejected of decision.rejected ?? []) {
-      rows.push({
-        seq: seq++,
+      // The engine repeats the refusal, not the order: turn, side and reason
+      // identify it, and the action may be absent from the event.
+      refusals.add(`${decision.turn}|${decision.side}|${rejected.error}`);
+      push({
         kind: 'refusal',
-        turn: decision.turn,
-        side: decision.side,
+        turn: decision.turn ?? null,
+        side: decision.side ?? null,
         action: rejected.action,
         error: rejected.error,
         payload: rejected,
+        text: refusalText(rejected, units, places),
       });
     }
     if (decision.ended_turn) {
-      rows.push({ seq: seq++, kind: 'turn', turn: decision.turn, side: decision.side, implicit: !!decision.implicit });
+      push({
+        kind: 'turn',
+        turn: decision.turn ?? null,
+        side: decision.side ?? null,
+        implicit: !!decision.implicit,
+        text: `${decision.side} ended the turn${decision.implicit ? ' (forced by the engine)' : ''}`,
+      });
     }
   }
   for (const event of record.events ?? []) {
-    if (event.type === 'illegalAction') continue;
-    rows.push({ seq: seq++, kind: 'event', turn: event.turn ?? null, side: event.side ?? null, payload: event });
+    const text = eventText(event);
+    if (!text) continue;
+    push({
+      kind: event.type === 'illegalAction' ? 'refusal' : 'event',
+      turn: event.turn ?? null,
+      side: event.side ?? null,
+      payload: event,
+      text,
+      duplicate: event.type === 'illegalAction' && refusals.has(`${event.turn}|${event.side}|${event.error}`),
+    });
   }
   return rows;
+}
+
+/**
+ * One engine event in a sentence, or `null` for an event the transcript never
+ * writes (a turn marker is context for the rows around it, not a row). This is
+ * the mirror of `renderEvent` in `src/transcript.ts` and decides every citation
+ * index, so it must render exactly the same set.
+ */
+export function eventText(event) {
+  const hex = (value) => (value ? `${value.q},${value.r}` : '?');
+  switch (event?.type) {
+    case 'convoy': return `Axis convoy delivered ${event.tons} tons`;
+    case 'evaporation': return `${event.subject} lost ${event.amount} fuel to evaporation (${event.rate_percent}%)`;
+    case 'pasta': return `${event.name}: ${event.note}`;
+    case 'supply': return `${event.name} is ${event.status}`;
+    case 'move': return `unit ${event.unit} moved ${hex(event.from)}→${hex(event.to)} (${event.mp_spent} mp, ${event.fuel_spent} fuel)`;
+    case 'attack': return `unit ${event.attacker} attacked ${event.defender} at ${event.odds_numerator}:${event.odds_denominator} → ${event.result} (losses ${event.attacker_losses}/${event.defender_losses})`;
+    case 'retreat': return `unit ${event.unit} retreated ${hex(event.from)}→${hex(event.to)}`;
+    case 'elimination': return `${event.name} was destroyed`;
+    case 'airRecon': return `recon of ${hex(event.target)} revealed ${event.revealed?.length ?? 0} units`;
+    case 'bomb': return `bombing of ${hex(event.target)} cost ${event.supply_hit} supply${event.intercepted ? ', intercepted' : ''}`;
+    case 'airCombat': return `air combat: ${event.attacker} vs ${event.defender} (losses ${event.attacker_losses}/${event.defender_losses})`;
+    case 'reinforcement': return `${event.name} arrived at ${hex(event.hex)}`;
+    case 'illegalAction': return `illegal action refused: ${event.error}`;
+    case 'victory': return `${event.side} won`;
+    case 'gameOver': return 'the game ended';
+    default: return null;
+  }
 }
 
 // ---- the state a week leaves behind --------------------------------------
@@ -292,6 +345,9 @@ export function buildStory(record, scene) {
   const horizon = Math.max(1, record?.turns ?? record?.horizon ?? scene?.horizon ?? 1);
   const places = placeNames(scene);
   const units = openUnits(scene);
+  // The board the game opened on: without it, week 1 reports every occupied
+  // objective as a capture.
+  const opening = objectiveControl(scene, units);
   const snapshots = [];
   const byTurn = new Map();
   for (const event of record?.events ?? []) {
@@ -314,12 +370,11 @@ export function buildStory(record, scene) {
       sides[side] = {
         units: mine.length,
         strength: mine.reduce((sum, unit) => sum + (unit.strength ?? 0), 0),
-        inSupply: mine.filter((unit) => unit.supply === 'inSupply' || unit.supply === 'InSupply').length,
-        outOfSupply: mine.filter((unit) => unit.supply === 'outOfSupply' || unit.supply === 'OutOfSupply').length,
+        inSupply: mine.filter((unit) => String(unit.supply).toLowerCase() === 'insupply').length,
+        outOfSupply: mine.filter((unit) => String(unit.supply).toLowerCase() === 'outofsupply').length,
         plans: decisions.length,
         moves: decisions.flatMap((d) => d.accepted ?? []).filter((a) => a.type === 'move').length,
         attacks: decisions.flatMap((d) => d.accepted ?? []).filter((a) => a.type === 'attack').length,
-        passes: decisions.flatMap((d) => d.accepted ?? []).filter((a) => a.type === 'pass').length,
         refusals: refused.length,
         refused: refused.map((rejected) => ({
           code: splitError(rejected.error).code,
@@ -337,7 +392,6 @@ export function buildStory(record, scene) {
       turn,
       sides,
       objectives: objectiveControl(scene, units),
-      events: weekEvents,
       convoy: weekEvents.filter((e) => e.type === 'convoy').reduce((sum, e) => sum + (e.tons ?? 0), 0),
       attacks: weekEvents
         .filter((e) => e.type === 'attack')
@@ -348,8 +402,6 @@ export function buildStory(record, scene) {
           losses: [e.attacker_losses ?? 0, e.defender_losses ?? 0],
         })),
       losses: weekEvents.filter((e) => e.type === 'elimination').map((e) => ({ name: e.name, side: e.side, unit: e.unit })),
-      outOfSupply:
-        weekEvents.filter((e) => e.type === 'supply' && (e.status === 'outOfSupply' || e.status === 'OutOfSupply')).length,
     });
   }
 
@@ -360,5 +412,5 @@ export function buildStory(record, scene) {
       .map((goal) => ({ ...goal, name: snapshots[week.turn - 1]?.get(goal.unit)?.name ?? null }));
   }
 
-  return { horizon, weeks, rows: buildRows(record), places, scene };
+  return { horizon, opening, weeks, rows: buildRows(record, units, places), places };
 }

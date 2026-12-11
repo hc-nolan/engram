@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { Brain } from './brain.ts';
 import { secret } from './config.ts';
 import { hashingEmbedder, localEmbedder, openAiEmbedder, type Embedder } from './embed.ts';
@@ -481,7 +481,13 @@ function demoRouteFor(pathname: string): string | null {
 function serveDemo(response: ServerResponse, name: string): void {
   if (name === 'data/records.json') return send(response, 200, { records: listRecords() });
   if (name.startsWith('data/record/')) {
-    const id = decodeURIComponent(name.slice('data/record/'.length));
+    let id: string;
+    try {
+      id = decodeURIComponent(name.slice('data/record/'.length));
+    } catch {
+      // `%` on its own is a bad request, not a crash.
+      return send(response, 400, { error: 'bad record id' });
+    }
     const entry = listRecords().find((candidate) => candidate.id === id);
     if (!entry) return send(response, 404, { error: 'no such record' });
     return sendFile(response, join(DEMO_RECORDS, entry.id));
@@ -491,7 +497,8 @@ function serveDemo(response: ServerResponse, name: string): void {
     return sendFile(response, first ? join(DEMO_RECORDS, first.id) : DEMO_RECORD);
   }
   const file = resolve(DEMO, name);
-  if (!file.startsWith(DEMO)) return send(response, 403, { error: 'not found' });
+  // The separator matters: `demo-x/` is not inside `demo/`.
+  if (file !== DEMO && !file.startsWith(`${DEMO}${sep}`)) return send(response, 403, { error: 'not found' });
   return sendFile(response, file);
 }
 

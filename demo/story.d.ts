@@ -70,18 +70,25 @@ export interface StoryRow {
   error?: string;
   payload?: { type?: string; [key: string]: unknown };
   implicit?: boolean;
+  /** The sentence the ticker shows; already written by `story.js`. */
+  text?: string;
+  /** An `illegalAction` event that repeats a refusal already in the list. */
+  duplicate?: boolean;
 }
 
 export interface Story {
   horizon: number;
+  /** Objective control on the opening board, so week 1 is not all captures. */
+  opening: Control;
   weeks: Week[];
   rows: StoryRow[];
   places: Map<string, string>;
-  scene: { objectives?: { hex: Hex; name?: string }[]; units?: { id: number; name?: string; side: string }[] };
 }
 
+export function eventText(event: { type?: string; [key: string]: unknown }): string | null;
+
 export function buildStory(record: unknown, scene: unknown): Story;
-export function buildRows(record: unknown): StoryRow[];
+export function buildRows(record: unknown, units?: Map<number, { name?: string }>, places?: Map<string, string>): StoryRow[];
 export function splitError(error: string): { code: string; detail: string };
 export function refusalText(
   refused: { action?: StoryRow['action']; error?: string },

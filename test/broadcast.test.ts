@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCommentator, objectiveChanges, ordinal } from '../demo/commentary.js';
 import { buildStory, refusalText } from '../demo/story.js';
+import { transcriptRows, type RecordFile } from '../src/transcript.ts';
+import { readFileSync } from 'node:fs';
 
 const hex = (q: number, r: number) => ({ q, r });
 
@@ -54,12 +56,35 @@ const record = {
 test('a refusal is one row, in English, with the engine numbers kept', () => {
   const story = buildStory(record, scene);
   const refusals = story.rows.filter((row) => row.kind === 'refusal');
-  // The `illegalAction` event is the same refusal as the decision's rejection:
-  // drawing both made "1 order refused" read as two.
-  assert.equal(refusals.length, 1);
-  const text = refusalText(refusals[0], new Map([[1, { name: '7th Armoured' }]]), story.places);
+  // The engine's `illegalAction` event is the same refusal as the decision's
+  // rejection. It keeps its row (a citation is an index into this list) but is
+  // marked, so the feed draws one and the counts count one.
+  assert.equal(refusals.length, 2);
+  assert.equal(refusals.filter((row) => row.duplicate).length, 1);
+  const text = refusalText({ action: refusals[0].action, error: refusals[0].error }, new Map([[1, { name: '7th Armoured' }]]), story.places);
   assert.match(text, /unit 1 \(7th Armoured\) was ordered to move to Bardia/);
   assert.match(text, /it did not have the movement points \(needs 255 CP, has 25\)/);
+});
+
+test('the page cuts a record into the same rows the importer writes', () => {
+  // A citation is `session#<seq>`, an index into the importer's rows. If the page
+  // drops or adds a row the index moves, and "go to the event" lands elsewhere.
+  // `compass-3` is a committed, real record with refusals in it.
+  const real = JSON.parse(readFileSync(new URL('../stores/records/compass-3.json', import.meta.url), 'utf8')) as RecordFile;
+  const imported = transcriptRows(real);
+  const realScene = JSON.parse(readFileSync(new URL('../demo/data/scene.json', import.meta.url), 'utf8'));
+  const played = buildStory(real, realScene).rows;
+  assert.equal(played.length, imported.length);
+  for (const [index, row] of imported.entries()) {
+    assert.equal(played[index].seq, index);
+    assert.equal(played[index].turn, row.turn, `row ${index}: turn`);
+    assert.equal(played[index].side, row.side, `row ${index}: side`);
+  }
+  // The final row is `gameOver`, which names no turn of its own: it must inherit
+  // the last week, or a replay's last frame reads as week 1.
+  assert.equal(played.at(-1)?.turn, real.turns);
+  // And every duplicated refusal is marked exactly once.
+  assert.equal(played.filter((row) => row.duplicate).length, (real.events ?? []).filter((event) => event.type === 'illegalAction').length);
 });
 
 test('orders are the standing plan, and a repeated goal says since when', () => {
@@ -110,8 +135,10 @@ test('objectives that change hands are named with both sides', () => {
 test('the commentary narrates the week from its numbers', () => {
   const commentator = createCommentator(buildStory(record, scene));
   const first = commentator.weeks[0];
-  assert.equal(first.headline, 'Axis take Bardia');
-  assert.ok(first.lines.some((line) => line.includes('Axis take Bardia')));
+  // Week 1 is measured against the opening board: Bardia was Axis-held before the
+  // game started, so it is not a capture. Tobruk, which the Allied unit left, is.
+  assert.equal(first.headline, 'Quiet week: 1 plan');
+  assert.ok(first.lines.some((line) => line.includes('Tobruk is left unheld — Allied pulled out')));
   assert.ok(first.lines.some((line) => line.includes('re-declare the same goal') === false));
   const second = commentator.weeks[1];
   assert.equal(second.headline, 'Bardia contested');
@@ -136,5 +163,8 @@ test('ordinals read aloud past the teens', () => {
   assert.equal(ordinal(1), 'first');
   assert.equal(ordinal(9), 'ninth');
   assert.equal(ordinal(20), 'twentieth');
-  assert.equal(ordinal(24), '24th');
+  assert.equal(ordinal(21), 'twenty-first');
+  assert.equal(ordinal(40), 'fortieth');
+  assert.equal(ordinal(101), '101st');
+  assert.equal(ordinal(111), '111th');
 });

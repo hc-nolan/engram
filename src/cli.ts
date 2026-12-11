@@ -19,6 +19,7 @@ import { Brain } from './brain.ts';
 import { EngramHttp, EngramLocal, type Engram } from './client.ts';
 import { embedderFromEnv, llmFromEnv } from './server.ts';
 import { digestTurn, renderDigest } from './digest.ts';
+import { transcriptRows, type RecordFile } from './transcript.ts';
 import type { EventRow } from './transcripts.ts';
 
 const ROOT = process.env.ENGRAM_ROOT ?? resolve('players');
@@ -213,46 +214,18 @@ async function main(): Promise<void> {
  * one row per thing that happened, with the decision as its reference.
  */
 export async function importRecord(brain: Brain, text: string): Promise<{ session: string; events: number }> {
-  const record = JSON.parse(text) as {
-    seed?: number;
-    scenario?: string;
-    turns?: number;
-    winner?: string | null;
-    decisions?: Decision[];
-    events?: EngineEvent[];
-  };
+  const record = JSON.parse(text) as RecordFile;
   // A record names the session it was played in. Falling back to scenario+seed
   // would make two runs of the same seed share one memory, which is exactly the
   // collision the run id exists to prevent.
   const sessionId =
-    (record as { session?: string }).session ??
+    record.session ??
     `${(record.scenario ?? 'game').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${record.seed ?? 0}`;
   brain.startSession({ id: sessionId, scenario: record.scenario, seed: record.seed });
 
-  const rows: EventRow[] = [];
-  let seq = 0;
-  const push = (row: Omit<EventRow, 'seq'>) => rows.push({ seq: seq++, ...row });
-
-  for (const decision of record.decisions ?? []) {
-    const side = decision.side ?? '?';
-    const turn = decision.turn ?? null;
-    for (const rejected of decision.rejected ?? []) {
-      push({
-        kind: 'refusal',
-        turn,
-        side,
-        text: `${side} tried ${describeAction(rejected.action)} and the rules refused it: ${rejected.error}`,
-        ref: rejected.code ?? null,
-      });
-    }
-    if (decision.ended_turn) {
-      push({ kind: 'turn', turn, side, text: `${side} ended the turn${decision.implicit ? ' (forced by the engine)' : ''}` });
-    }
-  }
-  for (const event of record.events ?? []) {
-    const rendered = renderEvent(event);
-    if (rendered) push(rendered);
-  }
+  // `src/transcript.ts` owns the row order, because a citation is an index into
+  // it — the demo replays the same rows and seeks by that index.
+  const rows = transcriptRows(record);
 
   // Label every row with its Game-Turn. The live harness writes "Game-Turn 19 ..."
   // on each row it records, and an unlabelled import cannot answer a question
@@ -312,83 +285,9 @@ function turnDate(turn: number): string {
   return new Date(start + Math.max(0, turn - 1) * 7 * 86_400_000).toISOString();
 }
 
-interface Decision {
-  side?: string;
-  turn?: number;
-  ended_turn?: boolean;
-  implicit?: boolean;
-  rejected?: { action?: unknown; error?: string; code?: string }[];
-}
 
+/** The digest only needs the event fields it reads. */
 type DigestEvent = import('./digest.ts').DigestEvent;
-
-interface EngineEvent {
-  type: string;
-  turn?: number;
-  side?: string;
-  [key: string]: unknown;
-}
-
-function describeAction(action: unknown): string {
-  if (!action || typeof action !== 'object') return 'an action';
-  const record = action as Record<string, unknown>;
-  const type = String(record.type ?? '?');
-  const unit = record.unit ?? record.attacker ?? record.squadron;
-  const path = Array.isArray(record.path) ? record.path : undefined;
-  const target = record.target;
-  const hex = (value: unknown) =>
-    value && typeof value === 'object' ? `${(value as { q?: number }).q},${(value as { r?: number }).r}` : '?';
-  if (type === 'move' && path) return `move unit ${unit} ${path.map(hex).join('→')}`;
-  if (type === 'attack') return `attack unit ${target} with unit ${unit}`;
-  if (type === 'airRecon') return `recon ${hex(target)} with squadron ${unit}`;
-  if (type === 'bomb') return `bomb ${hex(target)} with squadron ${unit}`;
-  return type;
-}
-
-function renderEvent(event: EngineEvent): Omit<EventRow, 'seq'> | undefined {
-  const turn = typeof event.turn === 'number' ? event.turn : null;
-  const side = typeof event.side === 'string' ? event.side : null;
-  const hex = (value: unknown) =>
-    value && typeof value === 'object' ? `${(value as { q?: number }).q},${(value as { r?: number }).r}` : '?';
-  const text = (() => {
-    switch (event.type) {
-      case 'convoy':
-        return `Axis convoy delivered ${event.tons} tons`;
-      case 'evaporation':
-        return `${event.subject} lost ${event.amount} fuel to evaporation (${event.rate_percent}%)`;
-      case 'pasta':
-        return `${event.name}: ${event.note}`;
-      case 'supply':
-        return `${event.name} is ${event.status}`;
-      case 'move':
-        return `unit ${event.unit} moved ${hex(event.from)}→${hex(event.to)} (${event.mp_spent} mp, ${event.fuel_spent} fuel)`;
-      case 'attack':
-        return `unit ${event.attacker} attacked ${event.defender} at ${event.odds_numerator}:${event.odds_denominator} → ${event.result} (losses ${event.attacker_losses}/${event.defender_losses})`;
-      case 'retreat':
-        return `unit ${event.unit} retreated ${hex(event.from)}→${hex(event.to)}`;
-      case 'elimination':
-        return `${event.name} was destroyed`;
-      case 'airRecon':
-        return `recon of ${hex(event.target)} revealed ${(event.revealed as unknown[] | undefined)?.length ?? 0} units`;
-      case 'bomb':
-        return `bombing of ${hex(event.target)} cost ${event.supply_hit} supply${event.intercepted ? ', intercepted' : ''}`;
-      case 'airCombat':
-        return `air combat: ${event.attacker} vs ${event.defender} (losses ${event.attacker_losses}/${event.defender_losses})`;
-      case 'reinforcement':
-        return `${event.name} arrived at ${hex(event.hex)}`;
-      case 'illegalAction':
-        return `illegal action refused: ${event.error}`;
-      case 'victory':
-        return `${event.side} won`;
-      case 'gameOver':
-        return 'the game ended';
-      default:
-        return undefined;
-    }
-  })();
-  if (!text) return undefined;
-  return { kind: event.type, turn, side, text };
-}
 
 main().catch((error) => {
   console.error(error instanceof Error ? error.message : error);

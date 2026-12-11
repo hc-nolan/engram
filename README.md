@@ -48,7 +48,7 @@ things that are not text similarity:
    the same filter.
 3. **Provenance.** Every fact, procedure and doctrine has exactly one `(:FROM)->(:Episode)`, and the
    episode carries `(session, seq)`. Any claim can be resolved back to the verbatim events behind
-   it — what the inspector's side panel shows. An ungrounded "memory" is a hallucination with a
+   it — what the memory panel beside the game shows. An ungrounded "memory" is a hallucination with a
    timestamp.
 
 Relate is what makes those three cheap: constraints and `MERGE` for identity, typed edges for
@@ -319,7 +319,7 @@ docs/overnight.md  a session log: what broke, in the order it broke
 stores/demo/       a committed brain (Relate store + transcript log), inspectable and reproducible
 stores/records/    the game records it was built from
 scripts/           build-demo-store.sh, video-setup.sh, export-scene.sh, demo-script.md
-demo/              the demo app: replay + memory, served at /demo (no build step)
+demo/              the page: replay, commentary and the memory graph, served at / (no build step)
 cna/               the wargame harness (submodule)
 ```
 

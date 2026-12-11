@@ -17,14 +17,22 @@ const ORDINALS = [
   'eighteenth', 'nineteenth', 'twentieth',
 ];
 
-/** "ninth" for 9, "24th" past the teens — read aloud, not printed. */
+/** "ninth" for 9, "twenty-first" for 21 — read aloud, not printed. */
 export function ordinal(n) {
-  return ORDINALS[n - 1] ?? `${n}th`;
+  if (n <= 20) return ORDINALS[n - 1];
+  const tens = { 20: 'twenty', 30: 'thirty', 40: 'forty', 50: 'fifty', 60: 'sixty', 70: 'seventy', 80: 'eighty', 90: 'ninety' };
+  const tensOrdinal = { 20: 'twentieth', 30: 'thirtieth', 40: 'fortieth', 50: 'fiftieth', 60: 'sixtieth', 70: 'seventieth', 80: 'eightieth', 90: 'ninetieth' };
+  if (n < 100 && tens[n - (n % 10)]) {
+    const rest = n % 10;
+    return rest ? `${tens[n - rest]}-${ORDINALS[rest - 1]}` : tensOrdinal[n];
+  }
+  const teens = n % 100 >= 11 && n % 100 <= 13;
+  const suffix = teens ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th';
+  return `${n}${suffix}`;
 }
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many ?? `${one}s`}`;
 const tons = (n) => `${n.toLocaleString('en-US')} tons`;
-const lower = (text) => (text ? text[0].toLowerCase() + text.slice(1) : text);
 
 /** The reason a run of refusals shares, in English, with its count. */
 function refusalReason(refused) {
@@ -67,7 +75,12 @@ export function longestStandingGoal(week, side) {
  */
 export function createCommentator(story) {
   const weeks = story.weeks.map((week, index) => {
-    const before = index > 0 ? story.weeks[index - 1] : { objectives: { Allied: [], Axis: [], contested: [], unheld: [] }, sides: {} };
+    // Week 1 is measured against the board the game opened on, not against an
+    // empty one: otherwise every garrisoned objective reads as a capture.
+    const before =
+      index > 0
+        ? story.weeks[index - 1]
+        : { objectives: story.opening ?? { Allied: [], Axis: [], contested: [], unheld: [] }, sides: {} };
     const change = objectiveChanges(before.objectives, week.objectives);
     const lines = [];
     const headline = headlineFor(week, before, change);
@@ -108,9 +121,15 @@ export function createCommentator(story) {
       // The headline already names the longest-standing plan; repeating it under
       // itself is the difference between a broadcast and a log.
       if (headline.includes(side) && headline.includes('same goal')) continue;
+      // "re-declare ... for the ninth week running" is only true when this week's
+      // orders named that hex again. A goal nobody has re-ordered is stale, and
+      // saying so is a different — and checkable — sentence.
+      const redeclared = goal.last === week.turn;
       lines.push(
-        `${side} re-declare the same goal at ${goal.label} for the ${ordinal(goal.weeksUnchanged)} week running` +
-          `${goal.refused ? ', and it is still refused' : ''}.`,
+        redeclared
+          ? `${side} re-declare the same goal at ${goal.label} for the ${ordinal(goal.weeksUnchanged)} week running` +
+            `${goal.refused ? ', and it is still refused' : ''}.`
+          : `${side} still have not re-ordered the goal at ${goal.label}, unchanged since week ${goal.since}.`,
       );
     }
     if (lines.length === 0) lines.push(quietLine(week, before));
