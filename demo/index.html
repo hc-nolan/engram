@@ -12,12 +12,20 @@
         <span class="wordmark">Engram</span>
         <select class="picker" id="game" aria-label="Game"></select>
         <span class="where" id="where">week 1</span>
+        <button id="graph-open" class="secondary" title="What the brain remembers (g)">memory graph</button>
       </header>
+
+      <!-- Fourth-quarter score, not a stats table: who holds what, how strong,
+           how well supplied, and how much of the game is left. -->
+      <section class="score" id="score" aria-label="Scoreboard"></section>
 
       <main class="stage">
         <canvas id="map"></canvas>
         <div class="banner" id="banner"></div>
         <div class="ticker" id="ticker"></div>
+        <!-- The commentator, as a broadcast's lower third: over the map, not a
+             row of its own, because a row of its own is the map's height. -->
+        <section class="commentary" id="commentary" aria-label="Commentary"></section>
         <div class="controls">
           <button id="play" class="play" aria-label="Play" title="Play (space)"></button>
           <div class="speeds" id="speeds"></div>
@@ -57,9 +65,29 @@
           <span><i class="sw axis"></i>Axis</span>
           <span><i class="sw depot"></i>Depot</span>
           <span><i class="sw objective"></i>Objective</span>
+          <span title="the destination of each unit's last order; wN is the week that order was first given"><i class="sw goal"></i>Goal</span>
         </div>
       </footer>
     </div>
+
+    <!-- The brain's belief graph, in this app rather than a second one at `/`. -->
+    <section class="graph-view" id="graph-view" hidden aria-label="Memory graph">
+      <div class="graph-bar">
+        <h2>Memory graph</h2>
+        <span class="muted graph-count"></span>
+        <label class="turn-toggle"><input type="checkbox" /> show turns</label>
+        <button id="graph-fit" class="secondary">fit</button>
+        <button id="graph-reload" class="secondary">reload</button>
+        <button id="graph-close" class="secondary">close</button>
+      </div>
+      <div class="graph-wrap">
+        <svg><g></g></svg>
+        <aside class="graph-detail">
+          <p class="muted">Click a node. Everything here came from a session; the citation is the event sequence you can read.</p>
+        </aside>
+      </div>
+    </section>
+
     <script type="module" src="./app.js"></script>
   </body>
 </html>

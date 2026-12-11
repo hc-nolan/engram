@@ -5,7 +5,7 @@ window: an immutable transcript log of everything that happened, and a graph of 
 from it — with citations back to the events, and corrections that close old beliefs instead of
 overwriting them.
 
-It is a standalone TypeScript service: one HTTP API, one MCP server, one CLI, one inspector, and a
+It is a standalone TypeScript service: one HTTP API, one MCP server, one CLI, one page, and a
 store you can copy. The demo that proves it out is a digital adaptation of SPI's *The Campaign for
 North Africa* (1978), the logistics-obsessed monster wargame, in which LLM agents play each other
 over weekly turns. That game rewards doctrine — "never let armour outrun a depot by more than one
@@ -73,11 +73,14 @@ ENGRAM_EMBED=local node src/cli.ts serve                              # http://1
 Requires Node 24, which runs TypeScript directly. The `relate` binary arrives with `@relate/relate`
 — no server, no Docker.
 
-Open `http://127.0.0.1:4319/` for the inspector: drag to arrange, scroll to zoom, click any node to
-read the events it came from. A superseded belief is drawn struck through, with the `SUPERSEDES`
-edge that closed it:
+Open `http://127.0.0.1:4319/`. That page is the broadcast: a real game replayed week by week,
+with the brain's recall beside it. Press **memory graph** (or `g`) for what the brain worked out —
+drag to arrange, scroll to zoom, click any node to read the events it came from. A superseded
+belief is drawn struck through, with the `SUPERSEDES` edge that closed it. It is the same page, on
+the same player the memory panel is showing, because a graph of somebody else's memory is a
+different question:
 
-![the inspector, with a superseded belief](docs/img/inspector-supersession.png)
+![the memory graph, with a superseded belief](docs/img/inspector-supersession.png)
 
 The committed store is rebuilt offline from the records beside it:
 
@@ -85,15 +88,16 @@ The committed store is rebuilt offline from the records beside it:
 ENGRAM_EMBED=local scripts/build-demo-store.sh stores/records axis-01
 ```
 
-(The committed store is served read-only by the inspector; `serve` takes the write lock, so run the
+(The committed store is served read-only by the page; `serve` takes the write lock, so run the
 build script against a copy — `scripts/video-setup.sh` does exactly that.)
 
 ## Watch a game from memory
 
-`engram serve` also serves the demo at **`/demo`**: one real 12-turn match replayed at 1×–16×, with
-the brain's recall for the current week beside it. The camera holds a readable hex size and follows
-the front (the full map is 20,406 hexes — fit-the-theatre makes every counter a pixel), counters
-tween between hexes so a replay reads as movement, and refusals flash where they happened.
+That same page is the replay: one real match replayed at 1×–16×, with the brain's recall for the
+current week beside it. `/demo/` still serves it, for links that were written when the app lived
+there. The camera holds a readable hex size and follows the front (the full map is 20,406 hexes —
+fit-the-theatre makes every counter a pixel), counters tween between hexes so a replay reads as
+movement, and refusals flash where they happened.
 
 ![the demo: week 3 of the compass game, with the procedure recall for that week](docs/img/demo.png)
 
@@ -107,8 +111,8 @@ printed there is the same block the harness injects into the agent's prompt — 
 mock-up of the memory, it *is* the memory, asked the same way the agent asks.
 
 The map, roster and sites come from `demo/data/scene.json`, regenerated from the engine with
-`scripts/export-scene.sh`; the game comes from `stores/records/`. Neither the demo nor the
-inspector needs the harness to run.
+`scripts/export-scene.sh`; the game comes from `stores/records/`. Neither the page nor the graph
+needs the harness to run.
 
 ## The three hooks
 
@@ -126,7 +130,7 @@ answer that keeps a memory useful.
 
 Episodes are the layer that makes the graph worth having: a turn episode mentions the units and
 hexes it involved (`unit/20`, `hex/28,140`), so recall can start from what is in play instead of
-from word overlap, and the inspector shows the board inside the memory.
+from word overlap, and the memory graph shows the board inside the memory.
 
 ## API and MCP
 
@@ -178,7 +182,7 @@ the graph is the lesson:
 > points or path discontinuity is refused identically forever, so treat every refusal as a signal
 > to change the plan, never to resend the same order.
 
-![the inspector showing a procedure and the refusals it came from](docs/img/inspector-demo.png)
+![the memory graph showing a procedure and the refusals it came from](docs/img/inspector-demo.png)
 
 That is the thesis in one screenshot: the procedure was not in the prompt, it was not in the context
 window, and it is not a summary of the game — it is what the agent worked out, kept, and can now
@@ -291,7 +295,7 @@ paired seed is reported with its confound in `docs/design.md`; the honest findin
 gateway, not the arm, decided who got to play, which is why the matrix is run deliberately rather
 than quoted.
 
-The demo (`/demo` on the service, or `pnpm demo`) plays any record in `ENGRAM_DEMO_RECORDS` back —
+The page (`/` on the service — `scripts/serve.sh`) plays any record in `ENGRAM_DEMO_RECORDS` back —
 map, per-side resources, the memory panel that shows what the player recalled that week — with a
 game picker, a memory picker for the player behind each side, and the league table from `/v1/league`.
 It opens paused on week 1 on purpose: a replay that starts playing itself is a video, and the point
@@ -305,7 +309,9 @@ answers which player holds a session, which is how the demo knows whose recall t
 
 ```
 src/               brain.ts (recall/note/reflect), transcripts.ts (FTS5 log), store.ts (Relate),
-                   schema.ts, embed.ts, llm.ts, client.ts, server.ts, mcp.ts, cli.ts, inspector.ts
+                   schema.ts, embed.ts, llm.ts, client.ts, server.ts, mcp.ts, cli.ts
+demo/              one page, no build step: app.js (replay + panels), story.js (the record cut
+                   into weeks), commentary.js (the narrator), map.js, charts.js, graph.js
 test/              16 tests: citations, supersession, gated reflect, MCP round trip, client/server
 docs/api.md        the HTTP contract
 docs/design.md     the longer argument: L0/L1/L2, procedures over facts, the ablation

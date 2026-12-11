@@ -8,7 +8,10 @@
 // seeks to the exact event it came from.
 
 import { createCharts } from './charts.js';
+import { createCommentator } from './commentary.js';
+import { createGraph } from './graph.js';
 import { createMap } from './map.js';
+import { applyEvent, buildStory } from './story.js';
 
 const params = new URLSearchParams(location.search);
 let PLAYER = params.get('player') ?? 'axis-01';
@@ -21,6 +24,9 @@ const scene = await fetch('./data/scene.json').then((r) => r.json());
 
 /** One game can be swapped for another without reloading the page. */
 let record = null;
+/** The record cut into weeks: scoreboard, goals and commentary all come from it. */
+let story = null;
+let commentator = null;
 
 // ---- rows, in the order the importer writes them --------------------------
 
@@ -68,35 +74,23 @@ function eventText(event) {
 
 let rows = [];
 
+/**
+ * The playable timeline. `story.rows` owns the order and drops the refusals the
+ * engine logs twice; this only turns each row into the sentence the ticker and
+ * the feed show.
+ */
 function buildRows() {
-  rows = [];
-  let seq = 0;
-  for (const decision of record.decisions ?? []) {
-    for (const rejected of decision.rejected ?? []) {
-      rows.push({
-        seq: seq++,
-        kind: 'refusal',
-        turn: decision.turn,
-        side: decision.side,
-        text: `${decision.side} tried ${describeAction(rejected.action)} and the rules refused it: ${rejected.error}`,
-        payload: rejected,
-      });
-    }
-    if (decision.ended_turn) {
-      rows.push({
-        seq: seq++,
-        kind: 'turn',
-        turn: decision.turn,
-        side: decision.side,
-        text: `${decision.side} ended the turn${decision.implicit ? ' (forced by the engine)' : ''}`,
-      });
-    }
-  }
-  for (const event of record.events ?? []) {
-    const text = eventText(event);
-    if (!text) continue;
-    rows.push({ seq: seq++, kind: 'event', turn: event.turn ?? null, side: event.side ?? null, text, payload: event });
-  }
+  rows = story.rows
+    .map((row) => {
+      if (row.kind === 'refusal') {
+        return { ...row, text: `${row.side} tried ${describeAction(row.action)} and the rules refused it: ${row.error}` };
+      }
+      if (row.kind === 'turn') {
+        return { ...row, text: `${row.side} ended the turn${row.implicit ? ' (forced by the engine)' : ''}` };
+      }
+      return { ...row, text: eventText(row.payload) };
+    })
+    .filter((row) => row.text);
 }
 
 // ---- the game by the numbers ---------------------------------------------
@@ -174,7 +168,7 @@ function mark(kind, hex, life = 1500) {
 function applyRow(row) {
   const now = performance.now();
   if (row.kind === 'refusal') {
-    const action = row.payload?.action;
+    const action = row.action;
     let hex = null;
     if (action?.type === 'move') hex = action.path?.[action.path.length - 1] ?? null;
     else if (action?.type === 'attack') hex = unitHex(action.target);
@@ -184,47 +178,32 @@ function applyRow(row) {
   }
   const event = row.payload;
   if (!event) return;
+  // The state change is `applyEvent`'s job — the same function the week
+  // snapshots behind the scoreboard use, so the picture and the numbers cannot
+  // drift apart. Animation and marks are this file's.
+  const moving = event.type === 'move' || event.type === 'retreat' ? units.get(event.unit) : null;
+  const outcome = applyEvent(units, event);
   switch (event.type) {
     case 'move':
     case 'retreat': {
-      const unit = units.get(event.unit);
-      if (unit && event.to) {
-        unit.hex = event.to;
-        unit.anim = { from: event.from ?? event.to, to: event.to, started: now, duration: Math.max(120, 380 / Math.min(speed, 8)) };
+      if (moving && event.to) {
+        moving.anim = { from: event.from ?? event.to, to: event.to, started: now, duration: Math.max(120, 380 / Math.min(speed, 8)) };
       }
       break;
     }
-    case 'elimination': {
-      const unit = units.get(event.unit);
-      if (unit) {
-        mark('attack', unit.hex);
-        unit.hex = null;
-      }
+    case 'elimination':
+      mark('attack', outcome?.hex ?? null);
       break;
-    }
-    case 'reinforcement': {
-      if (event.unit != null && event.hex) {
-        units.set(event.unit, {
-          id: event.unit,
-          name: event.name ?? '?',
-          side: event.side ?? 'Allied',
-          strength: event.strength ?? 1,
-          kind: event.kind ?? 'Infantry',
-          hex: event.hex,
-        });
-        mark('arrival', event.hex);
-      }
+    case 'reinforcement':
+      mark('arrival', event.hex);
       break;
-    }
-    case 'attack': {
+    case 'attack':
       mark('attack', unitHex(event.defender));
       break;
-    }
     case 'bomb':
-    case 'airRecon': {
+    case 'airRecon':
       mark('attack', event.target ?? null);
       break;
-    }
     default:
       break;
   }
@@ -481,6 +460,67 @@ function followHexes() {
   return hexes;
 }
 
+let lastBroadcastTurn = null;
+
+/** The week facts behind the scoreboard, the goals and the commentary. */
+function weekAt(turn) {
+  if (!story) return null;
+  return story.weeks[Math.min(story.horizon, Math.max(1, turn ?? 1)) - 1] ?? null;
+}
+
+/**
+ * The scoreboard: objectives held out of the ones on the map, strength, supply
+ * and the clock. Its numbers are the week snapshot's, never the animation's, so
+ * a half-played week cannot show a score nobody held.
+ */
+function renderScoreboard(week) {
+  const { objectives } = week;
+  const total = objectives.Allied.length + objectives.Axis.length + objectives.contested.length + objectives.unheld.length;
+  const ahead = objectives.Allied.length === objectives.Axis.length ? null : objectives.Allied.length > objectives.Axis.length ? 'Allied' : 'Axis';
+  const side = (key) => {
+    const numbers = week.sides[key];
+    const held = objectives[key];
+    const dots = Array.from({ length: total }, (_, index) => `<i class="${index < held.length ? 'on' : ''}"></i>`).join('');
+    const supply = numbers.inSupply + numbers.outOfSupply;
+    return `<div class="side ${key.toLowerCase()}${ahead === key ? ' ahead' : ''}">
+      <span class="side-name">${key}</span>
+      <span class="objectives" title="${escapeHtml(held.join(', ') || 'no objective held')}">
+        <b>${held.length}</b>/${total} <span class="dots">${dots}</span>
+      </span>
+      <span class="stat"><b>${numbers.strength}</b> strength</span>
+      <span class="stat"><b>${numbers.inSupply}</b>/${supply} in supply</span>
+      <span class="stat"><b>${numbers.units}</b> units</span>
+    </div>`;
+  };
+  el('score').innerHTML =
+    side('Allied') +
+    `<div class="clock"><b>week ${week.turn}</b><span>of ${story.horizon}</span>${
+      objectives.contested.length ? `<span class="contested">${objectives.contested.length} contested</span>` : ''
+    }</div>` +
+    side('Axis');
+}
+
+/**
+ * The commentary column: the current week and the few before it, newest first,
+ * so a viewer who looks up from the map knows what they just watched. Clicking
+ * a week seeks to its first event.
+ */
+function renderCommentary() {
+  if (!commentator) return;
+  const at = weekAt(currentTurn);
+  if (!at) return;
+  const from = Math.max(0, at.turn - 7);
+  const recent = commentator.weeks.slice(from, at.turn).reverse();
+  el('commentary').innerHTML = recent
+    .map(
+      (week) => `<article class="week${week.turn === at.turn ? ' now' : ''}" data-turn="${week.turn}" title="seek to week ${week.turn}">
+        <p class="headline"><span class="wk">week ${week.turn}</span> ${escapeHtml(week.headline)}</p>
+        <ul>${week.lines.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>
+      </article>`,
+    )
+    .join('');
+}
+
 function render() {
   // The animation loop starts before the first record arrives.
   if (!record) return;
@@ -504,7 +544,13 @@ function render() {
     const busy = followHexes();
     if (busy.length > 0) map.frame(busy);
   }
-  map.render({ units: [...units.values()], marks, clock: performance.now() });
+  const week = weekAt(turn);
+  if (week && turn !== lastBroadcastTurn) {
+    lastBroadcastTurn = turn;
+    renderScoreboard(week);
+    renderCommentary();
+  }
+  map.render({ units: [...units.values()], marks, clock: performance.now(), goals: week?.goals ?? [] });
   if (turn !== lastChartTurn) {
     lastChartTurn = turn;
     charts?.render(turn);
@@ -635,6 +681,10 @@ window.__demo = {
   seek: seekTo,
   debug: () => map.debug(),
   map,
+  story: () => story,
+  weeks: () => story?.weeks.map((week) => ({ turn: week.turn, objectives: week.objectives, goals: week.goals.length })),
+  commentary: (turn) => commentator?.forWeek(turn),
+  scoreboard: () => el('score').innerText,
   marks: () => marks.map((m) => ({ kind: m.kind, hex: m.hex, born: Math.round(m.born) })),
   pause: () => setPlaying(false),
   speed: (s) => { speed = s; },
@@ -678,6 +728,11 @@ async function loadGame(id) {
   const url = id ? `./data/record/${encodeURIComponent(id)}` : './data/game.json';
   record = await fetch(url).then((r) => r.json());
   session = sessionFor(record);
+  // One derivation of the whole record: the scoreboard, the goal markers and the
+  // commentary all read this, so they cannot disagree about what happened.
+  story = buildStory(record, scene);
+  commentator = createCommentator(story);
+  lastBroadcastTurn = null;
   memoryCache.clear();
   memoryTurn = null;
   lastChartTurn = null;
@@ -708,6 +763,7 @@ async function loadGame(id) {
     memoryCache.clear();
     memoryTurn = null;
     refreshMemory(currentTurn, currentSide);
+    if (graphOpen) graph.load(PLAYER);
   }
 }
 
@@ -835,6 +891,7 @@ async function bootPickers() {
     memoryTurn = null;
     refreshMemory(currentTurn, currentSide);
     renderLeague();
+    if (graphOpen) graph.load(PLAYER);
   });
 
   // Then the games: the page replays the longest one unless the URL names another.
@@ -854,6 +911,47 @@ async function bootPickers() {
 
   renderLeague();
 }
+
+// ---- the memory graph ----------------------------------------------------
+
+// The belief graph used to be a second app at `/`; it opens over the broadcast
+// now, on the same player the memory panel is showing.
+const graphView = el('graph-view');
+const graph = createGraph(graphView);
+// The console hook is built before the graph exists; a screenshot script wants
+// both, so it is attached here rather than moved into the hook's object.
+window.__demo.graph = graph;
+let graphOpen = false;
+function setGraphOpen(next) {
+  graphOpen = next;
+  graphView.hidden = !next;
+  if (next) graph.load(PLAYER);
+  else graph.stop();
+}
+el('graph-open').addEventListener('click', () => setGraphOpen(true));
+el('graph-close').addEventListener('click', () => setGraphOpen(false));
+el('graph-fit').addEventListener('click', () => graph.fit());
+el('graph-reload').addEventListener('click', () => graph.load(PLAYER));
+window.addEventListener('keydown', (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+  if (event.key === 'Escape' && graphOpen) setGraphOpen(false);
+  if (event.key === 'g' || event.key === 'G') {
+    event.preventDefault();
+    setGraphOpen(!graphOpen);
+  }
+});
+
+// A week in the commentary is a place in the game: clicking it seeks there.
+el('commentary').addEventListener('click', (event) => {
+  const article = event.target.closest?.('article[data-turn]');
+  if (!article) return;
+  const index = rows.findIndex((row) => row.turn === Number(article.dataset.turn));
+  if (index >= 0) {
+    setPlaying(false);
+    seekTo(index);
+  }
+});
 
 buildSpeedButtons();
 cameraLabel();

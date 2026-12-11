@@ -1,0 +1,163 @@
+// The commentator: one paragraph per week, from the week's own numbers.
+//
+// A broadcast needs someone saying what just happened, and the state knows it:
+// objective changes, losses, the orders each side gave, and how long a goal has
+// gone unchanged. This is deliberately deterministic — the same record always
+// narrates the same way, a reader can check any sentence against the log, and no
+// model has to answer while the replay runs. It is the same argument
+// `scripts/chronicle.ts` makes for cutting a record into phases first: narration
+// over facts beats narration instead of them.
+
+import { REFUSAL_REASONS } from './story.js';
+
+const SIDES = ['Allied', 'Axis'];
+const ORDINALS = [
+  'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth',
+  'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth', 'seventeenth',
+  'eighteenth', 'nineteenth', 'twentieth',
+];
+
+/** "ninth" for 9, "24th" past the teens — read aloud, not printed. */
+export function ordinal(n) {
+  return ORDINALS[n - 1] ?? `${n}th`;
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many ?? `${one}s`}`;
+const tons = (n) => `${n.toLocaleString('en-US')} tons`;
+const lower = (text) => (text ? text[0].toLowerCase() + text.slice(1) : text);
+
+/** The reason a run of refusals shares, in English, with its count. */
+function refusalReason(refused) {
+  const counts = new Map();
+  for (const entry of refused) {
+    const reason = REFUSAL_REASONS[entry.code] ?? 'the rules refused it';
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+/** Objectives that changed hands between two weeks: `{name, from, to, contested}`. */
+export function objectiveChanges(before, after) {
+  const holder = (control, name) => (control.Allied.includes(name) ? 'Allied' : control.Axis.includes(name) ? 'Axis' : null);
+  const names = new Set([...after.Allied, ...after.Axis, ...after.contested, ...before.Allied, ...before.Axis, ...before.contested]);
+  const changes = [];
+  for (const name of names) {
+    const from = holder(before, name);
+    const to = holder(after, name);
+    const contested = after.contested.includes(name);
+    if (from !== to || contested !== before.contested.includes(name)) changes.push({ name, from, to, contested });
+  }
+  // A hex that changed hands is the headline; an opening claim is not a capture.
+  return changes.sort((a, b) => Number(Boolean(b.from && b.to)) - Number(Boolean(a.from && a.to)));
+}
+
+/** The goal a side has left alone longest: the standing-plan tell. */
+export function longestStandingGoal(week, side) {
+  let best = null;
+  for (const goal of week.goals ?? []) {
+    if (goal.side !== side) continue;
+    if (!best || goal.weeksUnchanged > best.weeksUnchanged) best = goal;
+  }
+  return best && best.weeksUnchanged >= 2 ? best : null;
+}
+
+/**
+ * Build the commentator. `story` is `buildStory(record, scene)`; nothing else is
+ * read, so a test can hand it a two-week record and check the sentence.
+ */
+export function createCommentator(story) {
+  const weeks = story.weeks.map((week, index) => {
+    const before = index > 0 ? story.weeks[index - 1] : { objectives: { Allied: [], Axis: [], contested: [], unheld: [] }, sides: {} };
+    const change = objectiveChanges(before.objectives, week.objectives);
+    const lines = [];
+    const headline = headlineFor(week, before, change);
+    for (const take of change) {
+      if (take.to) lines.push(`${take.to} take ${take.name}${take.from ? ` from ${take.from}` : ''}.`);
+      else if (take.contested) lines.push(`${take.name} is contested — both sides stand on it.`);
+      else if (take.from) lines.push(`${take.name} is left unheld — ${take.from} pulled out.`);
+    }
+    for (const loss of week.losses) {
+      lines.push(`${loss.side ?? 'A unit'} lose ${loss.name ?? `unit ${loss.unit}`}.`);
+    }
+    // Two fights and a count of the rest: a commentary line per attack would be
+    // the log again, in prose.
+    for (const attack of week.attacks.slice(0, 2)) {
+      lines.push(
+        `${attack.attacker ?? 'A unit'} attacks ${attack.defender ?? 'a defender'}` +
+          `${attack.odds ? ` at ${attack.odds}` : ''}: losses ${attack.losses[0]}/${attack.losses[1]}.`,
+      );
+    }
+    if (week.attacks.length > 2) lines.push(`${week.attacks.length - 2} more attack${week.attacks.length > 3 ? 's' : ''}.`);
+    if (week.convoy) lines.push(`The Axis convoy lands ${tons(week.convoy)}.`);
+    for (const side of SIDES) {
+      const numbers = week.sides[side];
+      if (!numbers?.refusals) continue;
+      const reasons = refusalReason(numbers.refused);
+      const [reason, count] = reasons[0];
+      lines.push(
+        `${side}: ${plural(numbers.refusals, 'order')} refused — ` +
+          (count === numbers.refusals
+            ? `${numbers.refusals === 1 ? 'because' : 'all because'} ${reason}`
+            : `${count} of them because ${reason}${reasons.length > 1 ? `; ${reasons.length - 1} other reason${reasons.length > 2 ? 's' : ''}` : ''}`) +
+          '.',
+      );
+    }
+    for (const side of SIDES) {
+      const goal = longestStandingGoal(week, side);
+      if (!goal) continue;
+      // The headline already names the longest-standing plan; repeating it under
+      // itself is the difference between a broadcast and a log.
+      if (headline.includes(side) && headline.includes('same goal')) continue;
+      lines.push(
+        `${side} re-declare the same goal at ${goal.label} for the ${ordinal(goal.weeksUnchanged)} week running` +
+          `${goal.refused ? ', and it is still refused' : ''}.`,
+      );
+    }
+    if (lines.length === 0) lines.push(quietLine(week, before));
+    return { turn: week.turn, headline, lines, change };
+  });
+  return {
+    weeks,
+    /** The commentary for one week, or the last one when the turn is past the end. */
+    forWeek(turn) {
+      return weeks[Math.min(weeks.length - 1, Math.max(0, turn - 1))] ?? null;
+    },
+  };
+}
+
+/** One line that says what a viewer would otherwise have to count. */
+function headlineFor(week, before, change) {
+  if (change.some((take) => take.to)) {
+    const take = change.find((entry) => entry.to);
+    return `${take.to} take ${take.name}`;
+  }
+  if (change.some((take) => take.contested)) return `${change.find((take) => take.contested).name} contested`;
+  if (week.losses.length) return `${week.losses[0].side ?? 'A side'} lose ${week.losses[0].name ?? 'a unit'}`;
+  if (week.attacks.length) {
+    const attack = week.attacks[0];
+    return `${attack.attacker ?? 'A unit'} attacks ${attack.defender ?? 'a defender'}`;
+  }
+  const refused = SIDES.reduce((sum, side) => sum + (week.sides[side]?.refusals ?? 0), 0);
+  if (refused >= 5) return `${refused} orders refused`;
+  const standing = SIDES.map((side) => longestStandingGoal(week, side)).find(Boolean);
+  if (standing && standing.weeksUnchanged >= 6) return `${standing.side} hold the same goal for ${ordinal(standing.weeksUnchanged)} week`;
+  if (before.sides?.Allied && week.sides.Allied.strength > before.sides.Allied.strength) return 'Reinforcements land';
+  if (week.convoy >= 20000) return `Convoy crisis: ${tons(week.convoy)}`;
+  const orders = SIDES.reduce((sum, side) => sum + (week.sides[side]?.plans ?? 0), 0);
+  return `Quiet week: ${plural(orders, 'plan')}`;
+}
+
+function quietLine(week, before) {
+  const orders = SIDES.reduce((sum, side) => sum + (week.sides[side]?.plans ?? 0), 0);
+  const moves = SIDES.reduce((sum, side) => sum + (week.sides[side]?.moves ?? 0), 0);
+  const strength = SIDES.map((side) => week.sides[side]?.strength ?? 0);
+  const was = SIDES.map((side) => before.sides?.[side]?.strength ?? 0);
+  const delta = strength[0] + strength[1] - (was[0] + was[1]);
+  const supply = SIDES.map((side) => week.sides[side]).filter(Boolean);
+  const starving = supply.reduce((sum, numbers) => sum + numbers.outOfSupply, 0);
+  const parts = [`${plural(orders, 'plan')} written, ${plural(moves, 'move')}`];
+  if (delta) parts.push(`${delta > 0 ? '+' : ''}${delta} strength`);
+  if (starving) parts.push(`${plural(starving, 'unit')} out of supply`);
+  parts.push('no attacks, nothing changes hands');
+  return `${parts.join(', ')}.`;
+}

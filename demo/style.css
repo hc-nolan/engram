@@ -29,13 +29,14 @@ html, body {
   /* The map row has a floor: on a short window the charts, the league and the
      transport take the space a bare `1fr` would give the stage, and the map
      disappears entirely. Below that floor the page scrolls instead. */
-  grid-template-rows: auto minmax(220px, 1fr) auto auto auto;
+  grid-template-rows: auto auto minmax(220px, 1fr) auto auto auto;
   grid-template-areas:
-    "top     top"
-    "stage   memory"
-    "charts  memory"
-    "league  memory"
-    "transport memory";
+    "top        top"
+    "score      score"
+    "stage      memory"
+    "charts     memory"
+    "league     memory"
+    "transport  memory";
   height: 100vh;
   overflow-y: auto;
 }
@@ -332,8 +333,8 @@ html, body {
 @media (max-width: 1100px) {
   .shell {
     grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(220px, 1fr) auto minmax(200px, 40%) auto;
-    grid-template-areas: "top" "stage" "charts" "memory" "transport";
+    grid-template-rows: auto auto minmax(220px, 1fr) auto auto minmax(200px, 40%) auto;
+    grid-template-areas: "top" "score" "stage" "charts" "league" "memory" "transport";
   }
   .league {
   grid-area: league;
@@ -367,3 +368,143 @@ html, body {
 .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .memory { border-left: 0; border-top: 1px solid var(--line); }
 }
+
+/* ---- scoreboard ---- */
+.score {
+  grid-area: score;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.score .side { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.score .side.axis { justify-content: flex-end; }
+.score .side-name { font-weight: 600; letter-spacing: 0.02em; }
+.score .side.allied .side-name { color: var(--allied); }
+.score .side.axis .side-name { color: var(--axis); }
+/* The side in front says so once, with a triangle; two numbers either side of a
+   clock are already the comparison. */
+.score .side.ahead .side-name::after { content: " ▲"; font-size: 9px; vertical-align: 2px; }
+.score .objectives { display: inline-flex; align-items: center; gap: 6px; color: var(--fg); }
+.score .objectives b { font-weight: 600; }
+.score .dots { display: inline-flex; gap: 3px; }
+.score .dots i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--line); }
+.score .side.allied .dots i.on { background: var(--allied); border-color: var(--allied); }
+.score .side.axis .dots i.on { background: var(--axis); border-color: var(--axis); }
+.score .stat b { color: var(--fg); font-weight: 600; }
+.score .clock { text-align: center; line-height: 1.3; }
+.score .clock b { display: block; color: var(--fg); font-size: 13px; }
+.score .contested { display: block; color: var(--refusal); font-size: 11px; }
+
+/* ---- commentary ---- */
+/* A broadcast's lower third: the current week and the ones before it, over the
+   map. It lives in the stage, so it costs the map no height. */
+.commentary {
+  position: absolute;
+  left: 16px;
+  bottom: 62px;
+  z-index: 3;
+  width: min(560px, 55%);
+  max-height: 42%;
+  overflow: auto;
+  padding: 8px 12px 6px;
+  background: rgba(14, 17, 22, 0.76);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  backdrop-filter: blur(3px);
+}
+.commentary article {
+  border-left: 2px solid var(--line);
+  padding: 0 0 0 10px;
+  margin: 0 0 9px;
+  cursor: pointer;
+}
+.commentary article:hover { border-left-color: var(--muted); }
+.commentary article.now { border-left-color: var(--fg); }
+.commentary .headline { margin: 0 0 2px; font-size: 12.5px; color: var(--fg); }
+.commentary .headline .wk { margin-right: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.commentary ul { margin: 0; padding: 0 0 0 14px; font-size: 12px; color: var(--muted); }
+.commentary li { margin: 1px 0; }
+.commentary:empty::after { content: "The commentary starts when the replay does."; color: var(--muted); font-size: 12px; }
+
+/* ---- the memory graph, over the broadcast rather than at `/` ---- */
+:root {
+  --graph-fact: #6ea8fe;
+  --graph-procedure: #7ee2a8;
+  --graph-doctrine: #f2c14e;
+  --graph-episode: #c792ea;
+  --graph-entity: #8593a2;
+  --graph-session: #ff9aa2;
+  --graph-player: #dde4ec;
+  --graph-muted: #8593a2;
+}
+.graph-view {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--bg);
+}
+.graph-view[hidden] { display: none; }
+.graph-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.graph-bar h2 { margin: 0; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; }
+.graph-bar .muted { margin-right: auto; color: var(--muted); font-size: 12px; }
+.graph-bar .turn-toggle { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 12px; }
+.graph-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; }
+.graph-wrap svg { display: block; width: 100%; height: 100%; cursor: grab; }
+.graph-detail {
+  padding: 12px;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  overflow: auto;
+  font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.graph-detail .muted { color: var(--muted); }
+.graph-detail h3 { margin: 8px 0 4px; font-size: 13px; }
+.graph-detail h4 { margin: 12px 0 4px; font-size: 12px; color: var(--muted); }
+.graph-detail pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11.5px; color: var(--muted); }
+.graph-node text { font-size: 9px; fill: var(--muted); pointer-events: none; }
+.graph-node.closed { filter: saturate(0.4); }
+.graph-node.closed circle { opacity: 0.28; }
+.graph-node.closed text { opacity: 0.45; text-decoration: line-through; }
+.graph-edge { stroke: var(--line); stroke-width: 1; }
+.graph-edge.supersedes { stroke: var(--graph-doctrine); stroke-dasharray: 3 3; opacity: 0.8; }
+.graph-edge.from { stroke: #33405a; stroke-dasharray: 2 4; opacity: 0.55; }
+.tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* The top bar's controls are the graph bar's controls: one look, one size. */
+.top button,
+.graph-bar button {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--muted);
+  padding: 3px 9px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.top button:hover,
+.graph-bar button:hover { color: var(--fg); border-color: var(--muted); }
+
+.sw.goal { background: transparent; border: 1.5px solid var(--fg); transform: rotate(45deg); border-radius: 0; }

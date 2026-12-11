@@ -42,7 +42,7 @@ if $detach; then
   sleep 3
   if [ "$ENGRAM_HOST" = "0.0.0.0" ]; then
     ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{print $7; exit}')
-    echo "serving on every interface: http://${ip:-<this-host>}:${ENGRAM_PORT}/demo/"
+    echo "serving on every interface: http://${ip:-<this-host>}:${ENGRAM_PORT}/"
   else
     echo "serving on ${ENGRAM_HOST}:${ENGRAM_PORT}"
   fi

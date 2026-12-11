@@ -604,7 +604,7 @@ export class Brain {
   // ---- reading ----------------------------------------------------------
 
   /**
-   * Nodes and edges for the inspector.
+   * Nodes and edges for the page's memory graph.
    *
    * Two views, because a campaign store is 900 episodes and 4 facts, and drawing
    * all of it shows a transcript with a few beliefs lost inside it. `knowledge`

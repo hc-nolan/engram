@@ -37,7 +37,7 @@ function usage(message?: string): never {
       '  search <player> <query>              full-text search the transcripts',
       '  read <player> <session> <from> <to>   read a verbatim window',
       '  sessions <player> | graph <player> | stats <player>',
-      '  serve                                run the HTTP API + inspector',
+      '  serve                                run the HTTP API + the demo app',
       '',
       'Environment: ENGRAM_ROOT, ENGRAM_EMBED=none|hash|openai, ENGRAM_EMBED_URL,',
       '             ENGRAM_EMBED_MODEL, ENGRAM_EMBED_DIM, ENGRAM_LLM_URL, ENGRAM_LLM_MODEL',

@@ -146,7 +146,7 @@ export function createMap(canvas) {
     return { x: x * zoom + offset.x, y: y * zoom + offset.y };
   }
 
-  let state = { units: [], marks: [], clock: 0 };
+  let state = { units: [], marks: [], goals: [], clock: 0 };
   let terrain = null;
 
   /** The terrain and its sites only change when the camera does. */
@@ -203,6 +203,37 @@ export function createMap(canvas) {
     const radius = size * zoom;
     if (!terrain) terrain = paintTerrain(width, height);
     ctx.drawImage(terrain, 0, 0, width, height);
+
+    // Intent on the map: the destination of each unit's last order. A dashed line
+    // from the counter, a diamond at the goal, and the place's name when there is
+    // room to read it. A unit marching at Tobruk for nine weeks and a unit that
+    // re-decides every week look different here, which is the point: the plan is
+    // the most legible thing about a model's play, and the record carries it as
+    // the orders the model actually gave.
+    const goals = state.goals ?? [];
+    if (goals.length) {
+      // Lines first: every unit says where it is going, even to a place another
+      // unit already named.
+      for (const goal of goals) {
+        const unit = goal.at && state.units.find((candidate) => candidate.id === goal.unit && candidate.hex);
+        if (!unit || !goal.at) continue;
+        const from = project(unit.hex.q, unit.hex.r);
+        const at = project(goal.at.q, goal.at.r);
+        // A unit already standing on its goal is not showing intent, it is showing
+        // a dot on a dot.
+        if (Math.abs(from.x - at.x) < 2 && Math.abs(from.y - at.y) < 2) continue;
+        ctx.save();
+        ctx.globalAlpha = goal.refused ? 0.5 : 0.62;
+        ctx.strokeStyle = goal.refused ? '#ff7260' : SIDE[goal.side] ?? '#8899aa';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(at.x, at.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
 
     // Snapshots of the playhead: refusals flash, attacks spark, arrivals pulse.
     for (const mark of state.marks) {
@@ -281,6 +312,54 @@ export function createMap(canvas) {
         ctx.fillText(String(unit.strength ?? ''), x, y + 0.5);
       }
     }
+
+    // Goal markers last, so their labels sit over the counters instead of under
+    // them. One marker and one label per place: four divisions aimed at Sollum is
+    // one thing to read, not four labels stacked on each other.
+    const labelled = new Set();
+    const boxes = [];
+    for (const goal of goals) {
+      if (!goal.at || labelled.has(goal.hex)) continue;
+      labelled.add(goal.hex);
+      const at = project(goal.at.q, goal.at.r);
+      if (at.x < -40 || at.y < -40 || at.x > width + 40 || at.y > height + 40) continue;
+      const colour = SIDE[goal.side] ?? '#8899aa';
+      const stroke = goal.refused ? '#ff7260' : colour;
+      ctx.save();
+      ctx.globalAlpha = goal.refused ? 0.65 : 0.9;
+      const flag = Math.max(3.5, radius * 0.42);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = Math.max(1.2, flag * 0.34);
+      ctx.beginPath();
+      ctx.moveTo(at.x, at.y - flag);
+      ctx.lineTo(at.x + flag, at.y);
+      ctx.lineTo(at.x, at.y + flag);
+      ctx.lineTo(at.x - flag, at.y);
+      ctx.closePath();
+      ctx.stroke();
+      if (radius >= 4) {
+        const text = goal.weeksUnchanged > 1 ? `${goal.label} · w${goal.since}` : goal.label;
+        ctx.globalAlpha = 1;
+        ctx.font = `${Math.max(9, Math.min(13, radius * 0.85))}px ui-monospace, Menlo, monospace`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        const textWidth = ctx.measureText(text).width;
+        const x = at.x + flag + 3;
+        // Neighbouring goals sit one hex apart, so their labels would collide.
+        // Step a label down until it is clear of the ones already placed.
+        let y = at.y - flag;
+        for (let attempt = 0; attempt < 4 && boxes.some((box) => Math.abs(box.x - x) < Math.max(box.w, textWidth) + 4 && Math.abs(box.y - y) < 12); attempt += 1) {
+          y += 12;
+        }
+        boxes.push({ x, y, w: textWidth });
+        // A chip, because a label over desert terrain is unreadable otherwise.
+        ctx.fillStyle = 'rgba(10, 13, 16, 0.78)';
+        ctx.fillRect(x - 2, y - 6, textWidth + 4, 12);
+        ctx.fillStyle = stroke;
+        ctx.fillText(text, x, y);
+      }
+      ctx.restore();
+    }
   }
 
   /** Frame a set of hexes — used to follow the action instead of the whole map. */
@@ -327,6 +406,14 @@ export function createMap(canvas) {
       draw();
     },
     get size() { return size * zoom; },
-    debug: () => ({ size, zoom, offset, cells: cells.length, marks: state.marks.length, units: state.units.length }),
+    debug: () => ({
+      size,
+      zoom,
+      offset,
+      cells: cells.length,
+      marks: state.marks.length,
+      units: state.units.length,
+      goals: (state.goals ?? []).length,
+    }),
   };
 }

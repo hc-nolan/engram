@@ -13,7 +13,6 @@ import { extname, join, resolve } from 'node:path';
 import { Brain } from './brain.ts';
 import { secret } from './config.ts';
 import { hashingEmbedder, localEmbedder, openAiEmbedder, type Embedder } from './embed.ts';
-import { inspectorHtml } from './inspector.ts';
 import { League, resultFor, type GameResult, type Side } from './league.ts';
 import { Transcripts } from './transcripts.ts';
 import { openAiLlm, type Llm } from './llm.ts';
@@ -114,20 +113,6 @@ function listRecords(): RecordEntry[] {
  * `/v1/players` used to list the in-memory map, so a fresh daemon claimed there
  * were no players at all until someone happened to recall from one.
  */
-/** Players on disk, the most recently played first. */
-function playersByActivity(): string[] {
-  const players = listPlayers();
-  const when = (player: string) => {
-    try {
-      return statSync(join(ROOT, player, 'graph.rl')).mtimeMs;
-    } catch {
-      return 0;
-    }
-  };
-  const ordered = [...players].sort((a, b) => when(b) - when(a) || a.localeCompare(b));
-  return ordered.length > 0 ? ordered : [...brains.keys()];
-}
-
 function listPlayers(): string[] {
   const onDisk = existsSync(ROOT)
     ? readdirSync(ROOT, { withFileTypes: true })
@@ -229,39 +214,8 @@ export function createEngramServer() {
 async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
   const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
   const parts = url.pathname.split('/').filter(Boolean);
-
-  if (url.pathname === '/' || url.pathname === '/index.html') {
-    // Every player on disk, most recently written first: the inspector opens on
-    // the brain that was last played, not on whichever empty store sorts first.
-    // `brains` alone only knows what this process has opened, which on a fresh
-    // daemon is nothing - the page then showed an empty graph and read as broken.
-    return sendHtml(response, 200, inspectorHtml(playersByActivity()));
-  }
-  // The demo app: a replay of a real game with the brain's recall beside it.
-  // Served from the same origin as the API so the page needs no CORS and no
-  // second process: `engram serve` then open /demo.
-  if (url.pathname === '/demo' || url.pathname === '/demo/') {
-    return sendFile(response, join(DEMO, 'index.html'));
-  }
-  if (url.pathname === '/demo/data/records.json') {
-    return send(response, 200, { records: listRecords() });
-  }
-  if (url.pathname.startsWith('/demo/data/record/')) {
-    const name = decodeURIComponent(url.pathname.slice('/demo/data/record/'.length));
-    const entry = listRecords().find((candidate) => candidate.id === name);
-    if (!entry) return send(response, 404, { error: 'no such record' });
-    return sendFile(response, join(DEMO_RECORDS, entry.id));
-  }
-  if (url.pathname.startsWith('/demo/')) {
-    const name = url.pathname.slice('/demo/'.length);
-    if (name === 'data/game.json') {
-      const first = listRecords()[0];
-      return sendFile(response, first ? join(DEMO_RECORDS, first.id) : DEMO_RECORD);
-    }
-    const file = resolve(DEMO, name);
-    if (!file.startsWith(DEMO)) return send(response, 403, { error: 'not found' });
-    return sendFile(response, file);
-  }
+  const demo = demoRouteFor(url.pathname);
+  if (demo) return serveDemo(response, demo);
   if (url.pathname === '/health') {
     return send(response, 200, { ok: true, players: listPlayers(), embedder: EMBEDDER?.id ?? null, llm: LLM?.id ?? null });
   }
@@ -501,9 +455,44 @@ function sendFile(response: ServerResponse, path: string): void {
   }
 }
 
-function sendHtml(response: ServerResponse, status: number, html: string): void {
-  response.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });
-  response.end(html);
+/**
+ * The one app: the broadcast, with the memory graph behind a button.
+ *
+ * `/` and `/demo/` are the same page. The graph used to be a second page with
+ * its own player picker, so watching a game and reading what the brain made of
+ * it were two apps that could disagree about whose memory was on screen. Old
+ * links to `/demo/` keep working.
+ */
+const DEMO_ASSETS = new Set(['index.html', 'app.js', 'style.css', 'map.js', 'charts.js', 'graph.js', 'commentary.js', 'story.js']);
+
+function demoRouteFor(pathname: string): string | null {
+  if (pathname === '/' || pathname === '/index.html' || pathname === '/demo' || pathname === '/demo/') return 'index.html';
+  for (const prefix of ['/demo/', '/']) {
+    if (!pathname.startsWith(prefix)) continue;
+    const rest = pathname.slice(prefix.length);
+    if (DEMO_ASSETS.has(rest)) return rest;
+    // `data/` is the record list, the records themselves and the exported scene.
+    if (rest.startsWith('data/')) return rest;
+  }
+  return null;
+}
+
+/** The generated files the page asks for, then the static tree it is made of. */
+function serveDemo(response: ServerResponse, name: string): void {
+  if (name === 'data/records.json') return send(response, 200, { records: listRecords() });
+  if (name.startsWith('data/record/')) {
+    const id = decodeURIComponent(name.slice('data/record/'.length));
+    const entry = listRecords().find((candidate) => candidate.id === id);
+    if (!entry) return send(response, 404, { error: 'no such record' });
+    return sendFile(response, join(DEMO_RECORDS, entry.id));
+  }
+  if (name === 'data/game.json') {
+    const first = listRecords()[0];
+    return sendFile(response, first ? join(DEMO_RECORDS, first.id) : DEMO_RECORD);
+  }
+  const file = resolve(DEMO, name);
+  if (!file.startsWith(DEMO)) return send(response, 403, { error: 'not found' });
+  return sendFile(response, file);
 }
 
 function stringOr(value: unknown): string | undefined {
