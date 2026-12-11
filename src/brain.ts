@@ -768,58 +768,99 @@ export class Brain {
    * that teach something. A raw tail of the log mostly teaches arithmetic.
    */
   private digest(sessionId: string, maxChars: number): string {
-    const rows = this.transcripts.read(sessionId, 0, Number.MAX_SAFE_INTEGER);
-    const counts = new Map<string, number>();
-    const refusals = new Map<string, number>();
-    let convoys = 0;
-    let tons = 0;
-    let evaporated = 0;
-    let fuel = 0;
-    for (const row of rows) {
-      counts.set(row.kind, (counts.get(row.kind) ?? 0) + 1);
-      if (row.kind === 'convoy') {
-        convoys += 1;
-        tons += Number(/(\d+) tons/.exec(row.text)?.[1] ?? 0);
-      }
-      if (row.kind === 'evaporation') {
-        evaporated += 1;
-        fuel += Number(/lost (\d+) fuel/.exec(row.text)?.[1] ?? 0);
-      }
-      if (row.kind === 'refusal') {
-        // Recall gets a sentence, not a search box — same here: the *kind* of
-        // refusal ("ImpassableHex", "NoFuel") is the pattern worth counting, not
-        // the 200-character explanation attached to one instance of it.
-        const tail = row.text.split('refused')[1] ?? row.text;
-        const reason = /([A-Z][A-Za-z]+):/.exec(tail)?.[1] ?? tail.replace(/^[^A-Za-z]*/, '').slice(0, 48);
-        refusals.set(reason, (refusals.get(reason) ?? 0) + 1);
-      }
-    }
-
-    const shape = [
-      `events: ${rows.length}`,
-      convoys > 0 ? `convoys: ${convoys} delivering ${tons} tons` : null,
-      evaporated > 0 ? `evaporation: ${evaporated} events, ${fuel} fuel lost` : null,
-      counts.size > 0 ? `kinds: ${[...counts.entries()].map(([kind, n]) => `${kind} ${n}`).join(', ')}` : null,
-      refusals.size > 0
-        ? `refusals: ${[...refusals.entries()].map(([reason, n]) => `${n}x ${reason}`).join('; ')}`
-        : 'refusals: none',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const lines: string[] = [];
-    let used = shape.length;
-    // Prefer the moments that teach something: refusals, losses, notes, results.
-    const interesting = rows.filter((row) => /refus|illegal|note|eliminat|reflection|victory/i.test(row.kind));
-    const rest = rows.filter((row) => !interesting.includes(row));
-    for (const row of [...interesting, ...rest]) {
-      const line = `#${row.seq} [${row.kind}${row.turn ? ` t${row.turn}` : ''}${row.side ? ` ${row.side}` : ''}] ${row.text}`;
-      if (used + line.length > maxChars) break;
-      lines.push(line);
-      used += line.length + 1;
-    }
-    return `${shape}\n\nmoments:\n${lines.join('\n')}`;
+    return sessionDigest(this.transcripts.read(sessionId, 0, Number.MAX_SAFE_INTEGER), maxChars);
   }
+}
+
+/**
+ * What the reflector is shown of a session: the shape of it, then moments.
+ *
+ * The moments used to be "interesting rows first, then the rest, until the budget
+ * runs out", which read well until a long game: 232 refusals, 223 of them the same
+ * `Blocked`, filled the whole 8,000 characters with one sentence repeated, and the
+ * reflector was asked what was reusable about eighty copies of "no legal move" and
+ * answered, correctly, "nothing". A session that wrote six beliefs before the plan
+ * layer existed wrote none after it, on a comparable record.
+ *
+ * So a moment is emitted once per gist — kind plus its words with the numbers taken
+ * out — and says how often it recurred. The budget is then spread across the whole
+ * session rather than spent on its first minutes, because the end of a game is where
+ * the outcome and the attacks are.
+ */
+export function sessionDigest(rows: EventRow[], maxChars: number): string {
+  const counts = new Map<string, number>();
+  const refusals = new Map<string, number>();
+  let convoys = 0;
+  let tons = 0;
+  let evaporated = 0;
+  let fuel = 0;
+  for (const row of rows) {
+    counts.set(row.kind, (counts.get(row.kind) ?? 0) + 1);
+    if (row.kind === 'convoy') {
+      convoys += 1;
+      tons += Number(/(\d+) tons/.exec(row.text)?.[1] ?? 0);
+    }
+    if (row.kind === 'evaporation') {
+      evaporated += 1;
+      fuel += Number(/lost (\d+) fuel/.exec(row.text)?.[1] ?? 0);
+    }
+    if (row.kind === 'refusal') {
+      // Recall gets a sentence, not a search box — same here: the *kind* of
+      // refusal ("ImpassableHex", "NoFuel") is the pattern worth counting, not
+      // the 200-character explanation attached to one instance of it.
+      const tail = row.text.split('refused')[1] ?? row.text;
+      const reason = /([A-Z][A-Za-z]+):/.exec(tail)?.[1] ?? tail.replace(/^[^A-Za-z]*/, '').slice(0, 48);
+      refusals.set(reason, (refusals.get(reason) ?? 0) + 1);
+    }
+  }
+
+  const shape = [
+    `events: ${rows.length}`,
+    convoys > 0 ? `convoys: ${convoys} delivering ${tons} tons` : null,
+    evaporated > 0 ? `evaporation: ${evaporated} events, ${fuel} fuel lost` : null,
+    counts.size > 0 ? `kinds: ${[...counts.entries()].map(([kind, n]) => `${kind} ${n}`).join(', ')}` : null,
+    refusals.size > 0
+      ? `refusals: ${[...refusals.entries()].map(([reason, n]) => `${n}x ${reason}`).join('; ')}`
+      : 'refusals: none',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  // One moment per gist, with a count, in the order they first happened. Numbers
+  // are stripped so "unit 7 has no legal move" and "unit 12 has no legal move"
+  // are one lesson rather than two hundred moments.
+  const gists: { line: string; n: number; interesting: boolean }[] = [];
+  const index = new Map<string, number>();
+  for (const row of rows) {
+    const interesting = /refus|illegal|note|eliminat|reflection|victory/i.test(row.kind);
+    const gist = `${row.kind}|${collapse(row.text, 80).toLowerCase().replace(/[0-9]+/g, '#')}`;
+    const at = index.get(gist);
+    if (at !== undefined) {
+      gists[at].n += 1;
+      continue;
+    }
+    index.set(gist, gists.length);
+    gists.push({
+      line: `#${row.seq} [${row.kind}${row.turn ? ` t${row.turn}` : ''}${row.side ? ` ${row.side}` : ''}] ${row.text}`,
+      n: 1,
+      interesting,
+    });
+  }
+
+  // Lessons first, then the body of the game — but walk each pass evenly, so a
+  // session is represented from its first week to its last.
+  const ordered = [...gists.filter((g) => g.interesting), ...gists.filter((g) => !g.interesting)];
+  const out: string[] = [];
+  let used = shape.length;
+  const stride = Math.max(1, Math.ceil(ordered.length / 400));
+  for (let i = 0; i < ordered.length; i += stride) {
+    const { line, n } = ordered[i];
+    const text = n > 1 ? `${line} (×${n})` : line;
+    if (used + text.length > maxChars) break;
+    out.push(text);
+    used += text.length + 1;
+  }
+  return `${shape}\n\nmoments:\n${out.join('\n')}`;
 }
 
 interface VectorRow {

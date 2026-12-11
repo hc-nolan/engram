@@ -251,6 +251,18 @@ end-turns, 9 attacks, 5 recon flights. Three attacks in the whole war, all in we
 from the record — phase by phase, with the numbers the prose is answerable to — and it reads as what
 it was: a hundred weeks of careful shipping.
 
+**The reflector was being asked about one mistake, eighty times.** `reflect` is shown a digest of
+the session: a header of counts, then "moments". Moments were "rows worth reading first, then the
+rest, until 8,000 characters run out", and a long game produces hundreds of refusals whose
+explanations are long. Run against a 111-week record the digest spent its entire budget on 30-80
+copies of the same `Blocked: unit has no legal move this week`, and stopped before the attacks, the
+plans or the outcome — so "routine full-session event log, nothing beyond standard game mechanics"
+was a fair answer to the question it was actually given. A moment is now emitted once per gist (kind
+plus its words with the numbers taken out) and says how often it recurred, and the budget is spread
+across the session rather than spent on its first minutes. On a transcript shaped like the 111-turn
+plan run, the digest went from 149 lines with 30 refusal copies and no attacks to 11 moments with one
+refusal marked `×30` and the attacks and the result visible.
+
 **Reasoning effort is a cost knob, not a quality knob, but it is not free either.** On glm-5.3-flash
 a trivial JSON request spends ~500 reasoning tokens by default and 6 at `reasoning_effort: minimal`;
 the harness now defaults to `minimal` for play agents (`CNA_REASONING_EFFORT`) and leaves the
