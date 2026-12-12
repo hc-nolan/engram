@@ -49,7 +49,7 @@ export class Store {
     }
 
     // Stamp the store only when the schema actually moves. An unconditional
-    // `SET m.updatedAt` makes every `serve`, `stats` or inspector visit write to a
+    // `SET m.updatedAt` makes every `serve`, `stats` or memory-graph visit write to a
     // store that ships in the repository: a judge running the demo would see the
     // committed brain as modified before touching it.
     const meta = store.one<{ version?: string; dim?: number }>(

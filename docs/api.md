@@ -20,7 +20,7 @@ and monotonic; `(session, seq)` is the identity of an event.
 | POST | `/v1/:player/search` | full-text search over the log only (`{query,limit}` → `{hits,text}`) |
 | GET | `/v1/:player/read?session=…&from=…&to=…` | a verbatim window of the log |
 | GET | `/v1/:player/sessions` | sessions this player has, newest first |
-| GET | `/v1/:player/graph?limit=400` | nodes and edges for the inspector |
+| GET | `/v1/:player/graph?limit=400` | nodes and edges for the memory graph |
 | GET | `/v1/:player/node?id=…` | one node plus the verbatim events behind it |
 | GET | `/v1/:player/stats` | counts, and LLM usage if configured |
 
