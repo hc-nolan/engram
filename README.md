@@ -11,7 +11,7 @@ North Africa* (1978), the logistics-obsessed monster wargame, in which LLM agent
 over weekly turns. That game rewards doctrine — "never let armour outrun a depot by more than one
 turn of fuel" — far more than it rewards a larger context window.
 
-- **The demo is a real game.** `stores/demo/` is a committed brain built from a 12-turn match
+- **The demo is a real game's memory.** `stores/demo/` is a committed brain built from a 12-turn match
   between two `deepseek-v4.1-flash` seats: **438 events, 97 nodes, 176 edges**, and the procedure
   reflection extracted from the refusals that game produced.
 - **It is also a platform.** `engram serve` gives any harness an HTTP API; `src/mcp.ts` gives Claude
@@ -92,28 +92,17 @@ ENGRAM_EMBED=local scripts/build-demo-store.sh stores/records axis-01
 (The committed store is served read-only by the page; `serve` takes the write lock, so run the
 build script against a copy — `scripts/video-setup.sh` does exactly that.)
 
-## Watch a game from memory
+## The memory page
 
-That same page is the replay: one real match replayed at 1×–16×, with the brain's recall for the
-current week beside it. `/demo/` still serves it, for links that were written when the app lived
-there. The camera holds a readable hex size and follows the front (the full map is 20,406 hexes —
-fit-the-theatre makes every counter a pixel), counters tween between hexes so a replay reads as
-movement, and refusals flash where they happened.
+`engram serve` opens the brain's belief graph at `/`: what it holds, how the notes supersede one
+another, and the citation behind each one — click a node and the session transcript is there, the
+same one the harness wrote. The graph is a spring layout over the live store, so it is the memory
+itself, not a picture of it.
 
-![the demo: week 3 of the compass game, with the procedure recall for that week](docs/img/demo.png)
-
-Under the map, four charts over the same weeks, built from the log's own events — fuel burned,
-Axis convoys delivered, units lost, orders refused — with the playhead's week at full strength and
-the rest dimmed. They answer the questions the board raises but cannot: who is running out of fuel,
-whose supply line is working, whether the refusals are falling off as the brain learns.
-
-Click a citation in the memory panel and the replay seeks to the event that taught it. The recall
-printed there is the same block the harness injects into the agent's prompt — the demo is not a
-mock-up of the memory, it *is* the memory, asked the same way the agent asks.
-
-The map, roster and sites come from `demo/data/scene.json`, regenerated from the engine with
-`scripts/export-scene.sh`; the game comes from `stores/records/`. Neither the page nor the graph
-needs the harness to run.
+Watching a game is not this page. The replay — the map, the scoreboard, the commentary, the plans
+on the board — lives with the engine that plays the game, in `cfna/web`, beside the live match
+view. Engram serves memory and nothing else, which is also why its front end is one page and no
+build step.
 
 ## The three hooks
 
@@ -311,15 +300,15 @@ answers which player holds a session, which is how the demo knows whose recall t
 ```
 src/               brain.ts (recall/note/reflect), transcripts.ts (FTS5 log), store.ts (Relate),
                    schema.ts, embed.ts, llm.ts, client.ts, server.ts, mcp.ts, cli.ts
-demo/              one page, no build step: app.js (replay + panels), story.js (the record cut
-                   into weeks), commentary.js (the narrator), map.js, charts.js, graph.js
+demo/              the memory page, no build step: graph.html, graph-page.js (the bar and the
+                   picker), graph.js (the drawing), style.css
 test/              16 tests: citations, supersession, gated reflect, MCP round trip, client/server
 docs/api.md        the HTTP contract
 docs/design.md     the longer argument: L0/L1/L2, procedures over facts, the ablation
 docs/overnight.md  a session log: what broke, in the order it broke
 stores/demo/       a committed brain (Relate store + transcript log), inspectable and reproducible
 stores/records/    the game records it was built from
-scripts/           build-demo-store.sh, video-setup.sh, export-scene.sh, demo-script.md
+scripts/           build-demo-store.sh, video-setup.sh, demo-script.md
 demo/              the front end: `/` the replay, `/graph` the memory graph (no build step)
 cna/               the wargame harness (submodule)
 ```

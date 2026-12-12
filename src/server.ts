@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { Brain } from './brain.ts';
@@ -26,88 +26,8 @@ function league(): League {
 }
 const REPO = resolve(import.meta.dirname, '..');
 const DEMO = join(REPO, 'demo');
-/** The record the demo replays when nothing is chosen; any v2 record works. */
-const DEMO_RECORD = process.env.ENGRAM_DEMO_RECORD ?? join(REPO, 'stores/records/compass-3.json');
-/** Where the demo looks for other games to offer. */
-const DEMO_RECORDS = process.env.ENGRAM_DEMO_RECORDS ?? join(REPO, 'stores/records');
 const PORT = Number(process.env.ENGRAM_PORT ?? 4319);
 const HOST = process.env.ENGRAM_HOST ?? '127.0.0.1';
-
-/**
- * The games the demo can replay. Read once per file change: a campaign record is
- * 1.5 MB and the page asks for this list on every load.
- */
-interface RecordEntry {
-  id: string;
-  title: string;
-  /** The memory session the game was played under, when the record names it. */
-  session?: string;
-  scenario: string;
-  seed: number;
-  turns: number;
-  winner: string | null;
-  events: number;
-  decisions: number;
-  players: string[];
-  /** Who actually played each side, and with what memory: the label that tells
-   *  two runs of one seed apart, and the players this game's memory belongs to. */
-  seats?: { side: string; player: string; mode: string }[];
-}
-
-const recordCache = new Map<string, { at: number; entry: RecordEntry }>();
-
-function listRecords(): RecordEntry[] {
-  if (!existsSync(DEMO_RECORDS)) return [];
-  return readdirSync(DEMO_RECORDS)
-    .filter((name) => name.endsWith('.json'))
-    .map((name) => {
-      const path = join(DEMO_RECORDS, name);
-      const at = statSync(path).mtimeMs;
-      const cached = recordCache.get(name);
-      if (cached && cached.at === at) return cached.entry;
-      try {
-        const record = JSON.parse(readFileSync(path, 'utf8')) as {
-          scenario?: string;
-          seed?: number;
-          turns?: number;
-          horizon?: number;
-          winner?: string | null;
-          events?: unknown[];
-          decisions?: unknown[];
-          allied?: { name?: string };
-          axis?: { name?: string };
-          memory?: { side?: string; player?: string; mode?: string }[];
-        };
-        if (!Array.isArray(record.events) || typeof record.seed !== 'number') return undefined;
-        const entry: RecordEntry = {
-          id: name,
-          title: `${record.scenario ?? 'game'} — seed ${record.seed ?? 0}`,
-          scenario: record.scenario ?? 'game',
-          seed: record.seed ?? 0,
-          turns: record.turns ?? record.horizon ?? 0,
-          winner: record.winner ?? null,
-          events: record.events?.length ?? 0,
-          decisions: record.decisions?.length ?? 0,
-          session: (record as { session?: string }).session,
-          players: [record.allied?.name, record.axis?.name].filter((n): n is string => Boolean(n)),
-          seats: (record.memory ?? [])
-            .filter((seat) => seat.side && seat.player)
-            .map((seat) => ({
-              side: seat.side as string,
-              player: seat.player as string,
-              mode: seat.mode ?? 'none',
-            })),
-        };
-        recordCache.set(name, { at, entry });
-        return entry;
-      } catch {
-        return undefined;
-      }
-    })
-    .filter((entry): entry is RecordEntry => Boolean(entry))
-    .sort((a, b) => b.turns - a.turns || a.id.localeCompare(b.id));
-}
-
 /**
  * Every player with a store on disk, not only the ones this process has opened.
  * `/v1/players` used to list the in-memory map, so a fresh daemon claimed there
@@ -456,60 +376,39 @@ function sendFile(response: ServerResponse, path: string): void {
 }
 
 /**
- * The front end: one stack, two pages.
+ * The front end: the brain's belief graph, as a static page.
  *
- * `/` is the replay, `/graph` is the brain's belief graph, and both are static
- * files in `demo/` served by this one process — no build step, no router, no
- * page assembled out of a TypeScript string. They were two stacks before: the
- * graph was `src/inspector.ts` generating HTML, so a change to the front end
- * meant knowing which of the two you were in. `/demo/…` keeps working for older
- * links.
+ * `/` is the graph, and it is plain files in `demo/` served by this one process —
+ * no build step, no router, no page assembled out of a TypeScript string (it was
+ * `src/inspector.ts` generating HTML, so changing the page meant editing a
+ * template inside the server's own type system). `/graph` and `/memory` are the
+ * same page under their old names.
+ *
+ * Watching a game lives in the engine's own repo (`cfna/web`), beside the live
+ * match view: one front end per project, not two half-UIs in each.
  */
-const DEMO_ASSETS = new Set([
-  'index.html',
-  'graph.html',
-  'app.js',
-  'graph.js',
-  'graph-page.js',
-  'style.css',
-  'map.js',
-  'charts.js',
-  'commentary.js',
-  'story.js',
-]);
+const DEMO_ASSETS = new Set(['graph.html', 'graph.js', 'graph-page.js', 'style.css']);
 
 function demoRouteFor(pathname: string): string | null {
-  if (pathname === '/' || pathname === '/index.html' || pathname === '/demo' || pathname === '/demo/') return 'index.html';
-  if (pathname === '/graph' || pathname === '/memory') return 'graph.html';
+  if (
+    pathname === '/' ||
+    pathname === '/index.html' ||
+    pathname === '/graph' ||
+    pathname === '/graph.html' ||
+    pathname === '/memory' ||
+    pathname === '/demo' ||
+    pathname === '/demo/'
+  )
+    return 'graph.html';
   for (const prefix of ['/demo/', '/']) {
     if (!pathname.startsWith(prefix)) continue;
     const rest = pathname.slice(prefix.length);
     if (DEMO_ASSETS.has(rest)) return rest;
-    // `data/` is the record list, the records themselves and the exported scene.
-    if (rest.startsWith('data/')) return rest;
   }
   return null;
 }
 
-/** The generated files the page asks for, then the static tree it is made of. */
 function serveDemo(response: ServerResponse, name: string): void {
-  if (name === 'data/records.json') return send(response, 200, { records: listRecords() });
-  if (name.startsWith('data/record/')) {
-    let id: string;
-    try {
-      id = decodeURIComponent(name.slice('data/record/'.length));
-    } catch {
-      // `%` on its own is a bad request, not a crash.
-      return send(response, 400, { error: 'bad record id' });
-    }
-    const entry = listRecords().find((candidate) => candidate.id === id);
-    if (!entry) return send(response, 404, { error: 'no such record' });
-    return sendFile(response, join(DEMO_RECORDS, entry.id));
-  }
-  if (name === 'data/game.json') {
-    const first = listRecords()[0];
-    return sendFile(response, first ? join(DEMO_RECORDS, first.id) : DEMO_RECORD);
-  }
   const file = resolve(DEMO, name);
   // The separator matters: `demo-x/` is not inside `demo/`.
   if (file !== DEMO && !file.startsWith(`${DEMO}${sep}`)) return send(response, 403, { error: 'not found' });

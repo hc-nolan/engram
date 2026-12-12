@@ -3,11 +3,10 @@
  * happened, in order, with the decision or the engine event as its source.
  *
  * This is the one definition of that order. `import-record` writes these rows, so
- * a citation (`session#41`) is an index into this list — which means the page that
- * replays a record has to cut it the same way, or "go to the event" lands on the
- * wrong event. The page is plain JavaScript with no build step, so it carries a
- * mirror (`demo/story.js`, `buildRows`); `test/broadcast.test.ts` holds the two
- * together by comparing them row for row.
+ * a citation (`session#41`) is an index into this list — and anything that shows
+ * where a citation lands has to cut the record the same way, or "go to the event"
+ * points somewhere else. The spectator's own port of this lives with the engine's
+ * front end, beside the replay it reads.
  */
 
 import type { EventRow } from './transcripts.ts';

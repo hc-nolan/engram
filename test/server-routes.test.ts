@@ -6,18 +6,17 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 /**
- * One front end, two pages, served by the same process: `/` is the replay and
- * `/graph` is the belief graph, both static files in `demo/` (`/demo/…` still
- * works for older links). Routing is the whole of that change, so it gets a test
- * rather than a promise — in particular that `/v1/…` and `/health` still reach
- * the API, that a request for a record the daemon does not know is a 404 and not
- * a file read, and that nothing outside `demo/` can be reached through an asset.
+ * Engram's front end is one page — the belief graph — and it is static files in
+ * `demo/` served by the same process as the API. Watching a game is the engine's
+ * UI, not this one, so there is no record route and no replay to route to: a
+ * request for one is a 404, and nothing outside `demo/` can be reached through an
+ * asset name.
  */
 
 const root = mkdtempSync(join(tmpdir(), 'engram-routes-'));
 process.env.ENGRAM_ROOT = root;
 
-test('one page at /, and the demo tree reachable from there', async () => {
+test('the graph page at /, and nothing else on the front end', async () => {
   const { createEngramServer } = await import('../src/server.ts');
   const server = createEngramServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -26,56 +25,38 @@ test('one page at /, and the demo tree reachable from there', async () => {
 
   const status = async (path: string) => (await fetch(`${base}${path}`)).status;
   try {
-    for (const path of ['/', '/index.html', '/demo', '/demo/']) {
+    // Every old doorway to the graph opens the graph.
+    for (const path of ['/', '/index.html', '/graph', '/graph.html', '/memory', '/demo', '/demo/']) {
       const response = await fetch(`${base}${path}`);
       assert.equal(response.status, 200, path);
       assert.match(response.headers.get('content-type') ?? '', /text\/html/, path);
       const html = await response.text();
-      assert.match(html, /id="score"/, `${path} is the replay`);
-      // The two pages point at each other rather than embedding one another.
-      assert.match(html, /href="\/graph"/, `${path} links to the graph`);
-    }
-    for (const path of ['/graph', '/graph.html', '/memory']) {
-      const response = await fetch(`${base}${path}`);
-      assert.equal(response.status, 200, path);
-      const html = await response.text();
       assert.match(html, /graph-canvas/, `${path} is the graph page`);
-      assert.match(html, /href="\/"/, `${path} links back to the game`);
-      assert.doesNotMatch(html, /id="score"/, `${path} is not the replay`);
     }
+
     // The page's own files, from either doorway.
-    for (const path of [
-      '/app.js',
-      '/story.js',
-      '/commentary.js',
-      '/graph.js',
-      '/graph-page.js',
-      '/map.js',
-      '/charts.js',
-      '/style.css',
-    ]) {
+    for (const path of ['/graph.js', '/graph-page.js', '/style.css']) {
       assert.equal(await status(path), 200, path);
       assert.equal(await status(`/demo${path}`), 200, `demo${path}`);
       const response = await fetch(`${base}${path}`);
       assert.match(response.headers.get('content-type') ?? '', /javascript|text\/css/, path);
     }
-    // The generated data, and the static scene beside it.
-    const records = await fetch(`${base}/data/records.json`).then((response) => response.json());
-    assert.ok(Array.isArray(records.records), 'records.json is a list');
-    assert.equal(await status('/data/scene.json'), 200);
-    assert.equal(await status('/demo/data/scene.json'), 200);
-    assert.equal(await status('/data/game.json'), 200);
 
     // The API is not shadowed by the page's route.
     assert.equal(await status('/health'), 200);
     assert.equal(await status('/v1/players'), 200);
 
+    // The replay page's data routes went with the replay page.
+    for (const path of ['/data/records.json', '/data/game.json', '/data/scene.json', '/app.js', '/story.js']) {
+      assert.equal(await status(path), 404, path);
+    }
+
     // Unknown paths stay errors: a page for every typo hides broken links.
     assert.equal(await status('/nope'), 404);
     assert.equal(await status('/v1/nobody/stats'), 200); // an empty brain, not a 404
-    // A record id is looked up, never joined onto the filesystem.
-    assert.equal(await status('/data/record/..%2F..%2Fpackage.json'), 404);
-    assert.equal(await status('/data/record/%'), 400);
+    // An asset name is looked up in `demo/`, never joined onto the filesystem.
+    assert.equal(await status('/..%2F..%2Fpackage.json'), 404);
+    assert.equal(await status('/demo/%2E%2E/%2E%2E/package.json'), 404);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
