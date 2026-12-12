@@ -1,11 +1,10 @@
 // The belief graph: what the brain worked out, drawn as a picture instead of a
 // list of notes.
 //
-// This is the page that used to live at `/` as `src/inspector.ts` — the same
-// spring layout, the same citation panel — brought inside the broadcast so a
-// viewer who asks "what does it actually remember?" is one button away from the
-// week they are watching rather than one browser tab away from a different app
-// with a different player chosen.
+// This used to be `src/inspector.ts` — one HTML string assembled in TypeScript,
+// which meant the front end was two stacks: a generated page, and the replay's
+// static files. It is a static page now (`graph.html`, wired by `graph-page.js`)
+// in the same no-build stack as the replay, and this module is only the drawing.
 
 const COLORS = {
   Fact: '--graph-fact',
@@ -27,7 +26,9 @@ const escapeHtml = (text) =>
 export function createGraph(host) {
   const svg = host.querySelector('svg');
   const camera = host.querySelector('g');
-  const detail = host.querySelector('.graph-detail');
+  // The pane, not the aside: the aside also holds the legend, which a render
+  // must not wipe.
+  const detail = host.querySelector('.graph-detail-body') ?? host.querySelector('.graph-detail');
   const count = host.querySelector('.graph-count');
   const turns = host.querySelector('input[type="checkbox"]');
   let nodes = [];
@@ -72,8 +73,10 @@ export function createGraph(host) {
     const byId = new Map(nodes.map((node) => [node.id, node]));
     edges = (data.edges ?? []).filter((edge) => byId.has(edge.source) && byId.has(edge.target));
     const derived = nodes.filter((node) => ['Fact', 'Procedure', 'Doctrine'].includes(node.label)).length;
-    count.textContent =
-      `${player} · ${fellBack ? 'nothing worked out yet — showing the turns · ' : ''}${derived} worked out · ${nodes.length} nodes · ${edges.length} edges`;
+    // Short enough to stay on the bar's one line: the long version wrapped and
+    // pushed the page's own controls onto a second row.
+    const worked = derived ? `${derived} worked out` : 'nothing worked out yet, showing the turns';
+    count.textContent = `${player} · ${worked} · ${nodes.length} nodes · ${edges.length} edges`;
     render();
     // Let the springs settle, then fit — and again while they are still
     // spreading, because a view fitted at 300ms is stale by 2s.
@@ -101,13 +104,16 @@ export function createGraph(host) {
       circle.setAttribute('opacity', node.label === 'Episode' ? 0.45 : 0.95);
       const label = document.createElementNS(ns, 'text');
       label.textContent = (node.text || node.id).slice(0, 34);
+      // Hover names a node whose label is hidden at this zoom.
+      const title = document.createElementNS(ns, 'title');
+      title.textContent = `${node.label}: ${node.text || node.id}`;
       label.setAttribute('dx', 8);
       label.setAttribute('dy', 3);
       // A transparent disc, so a 4px dot is not a 4px target.
       const hit = document.createElementNS(ns, 'circle');
       hit.setAttribute('r', 11);
       hit.setAttribute('fill', 'transparent');
-      group.append(hit, circle, label);
+      group.append(hit, circle, label, title);
       // A click is a press and a release in the same place. A `click` listener
       // does not work: the simulation moves every node each frame, so the element
       // under the cursor at release is often the background and the browser never
@@ -199,6 +205,10 @@ export function createGraph(host) {
       edge.el.setAttribute('y2', b.y);
     }
     for (const node of nodes) node.el.setAttribute('transform', `translate(${node.x},${node.y})`);
+    // Labels only where they can be read: a hundred overlapping names is a smear,
+    // and the graph is a picture of structure before it is an index of text.
+    const showLabels = nodes.length <= 60 || view.k >= 1.3;
+    camera.classList.toggle('hide-labels', !showLabels);
     if (nodes.length === 0) {
       frame = 0;
       return;
@@ -272,16 +282,5 @@ export function createGraph(host) {
   );
   turns?.addEventListener('change', () => load(player));
 
-  return {
-    load,
-    fit,
-    /** The overlay closes, the springs stop: a hidden graph must not burn a frame. */
-    stop() {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-    },
-    get player() {
-      return player;
-    },
-  };
+  return { load, fit };
 }

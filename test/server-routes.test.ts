@@ -6,12 +6,12 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 /**
- * The page is served from the same origin as the API, at `/`: one app, with the
- * replay at the root and `/demo/` kept for links written before it moved there.
- * Routing is the whole of that change, so it gets a test rather than a promise —
- * in particular that `/v1/…` and `/health` still reach the API, that a request
- * for a record the daemon does not know is a 404 and not a file read, and that
- * nothing outside `demo/` can be reached through the asset route.
+ * One front end, two pages, served by the same process: `/` is the replay and
+ * `/graph` is the belief graph, both static files in `demo/` (`/demo/…` still
+ * works for older links). Routing is the whole of that change, so it gets a test
+ * rather than a promise — in particular that `/v1/…` and `/health` still reach
+ * the API, that a request for a record the daemon does not know is a 404 and not
+ * a file read, and that nothing outside `demo/` can be reached through an asset.
  */
 
 const root = mkdtempSync(join(tmpdir(), 'engram-routes-'));
@@ -30,10 +30,30 @@ test('one page at /, and the demo tree reachable from there', async () => {
       const response = await fetch(`${base}${path}`);
       assert.equal(response.status, 200, path);
       assert.match(response.headers.get('content-type') ?? '', /text\/html/, path);
-      assert.match(await response.text(), /Memory graph|Engram/, `${path} is the page`);
+      const html = await response.text();
+      assert.match(html, /id="score"/, `${path} is the replay`);
+      // The two pages point at each other rather than embedding one another.
+      assert.match(html, /href="\/graph"/, `${path} links to the graph`);
+    }
+    for (const path of ['/graph', '/graph.html', '/memory']) {
+      const response = await fetch(`${base}${path}`);
+      assert.equal(response.status, 200, path);
+      const html = await response.text();
+      assert.match(html, /graph-canvas/, `${path} is the graph page`);
+      assert.match(html, /href="\/"/, `${path} links back to the game`);
+      assert.doesNotMatch(html, /id="score"/, `${path} is not the replay`);
     }
     // The page's own files, from either doorway.
-    for (const path of ['/app.js', '/story.js', '/commentary.js', '/graph.js', '/map.js', '/charts.js', '/style.css']) {
+    for (const path of [
+      '/app.js',
+      '/story.js',
+      '/commentary.js',
+      '/graph.js',
+      '/graph-page.js',
+      '/map.js',
+      '/charts.js',
+      '/style.css',
+    ]) {
       assert.equal(await status(path), 200, path);
       assert.equal(await status(`/demo${path}`), 200, `demo${path}`);
       const response = await fetch(`${base}${path}`);

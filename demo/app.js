@@ -9,7 +9,6 @@
 
 import { createCharts } from './charts.js';
 import { createCommentator } from './commentary.js';
-import { createGraph } from './graph.js';
 import { createMap } from './map.js';
 import { applyEvent, buildStory } from './story.js';
 
@@ -707,7 +706,7 @@ async function loadGame(id) {
     memoryTurn = null;
     refreshMemory(currentTurn, currentSide);
     loadPlayers();
-    if (graphOpen) graph.load(PLAYER);
+    pointGraphAtPlayer();
   }
 }
 
@@ -838,7 +837,7 @@ async function bootPickers() {
     renderLeague();
     loadPlayers();
     loadLearned();
-    if (graphOpen) graph.load(PLAYER);
+    pointGraphAtPlayer();
   });
 
   // Then the games: the page replays the longest one unless the URL names another.
@@ -861,33 +860,14 @@ async function bootPickers() {
 
 // ---- the memory graph ----------------------------------------------------
 
-// The belief graph used to be a second app at `/`; it opens over the broadcast
-// now, on the same player the memory panel is showing.
-const graphView = el('graph-view');
-const graph = createGraph(graphView);
-// The console hook is built before the graph exists; a screenshot script wants
-// both, so it is attached here rather than moved into the hook's object.
-window.__demo.graph = graph;
-let graphOpen = false;
-function setGraphOpen(next) {
-  graphOpen = next;
-  graphView.hidden = !next;
-  if (next) graph.load(PLAYER);
-  else graph.stop();
+// The graph is a page, not a panel: `/graph` is a static file beside this one,
+// in the same no-build stack. All this page does is hand it the player it is
+// showing, so a reader who asks "what does it remember?" lands on the same brain.
+const graphLink = el('graph-open');
+function pointGraphAtPlayer() {
+  graphLink.href = `/graph?player=${encodeURIComponent(PLAYER)}`;
 }
-el('graph-open').addEventListener('click', () => setGraphOpen(true));
-el('graph-close').addEventListener('click', () => setGraphOpen(false));
-el('graph-fit').addEventListener('click', () => graph.fit());
-el('graph-reload').addEventListener('click', () => graph.load(PLAYER));
-window.addEventListener('keydown', (event) => {
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
-  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
-  if (event.key === 'Escape' && graphOpen) setGraphOpen(false);
-  if (event.key === 'g' || event.key === 'G') {
-    event.preventDefault();
-    setGraphOpen(!graphOpen);
-  }
-});
+pointGraphAtPlayer();
 
 // A week in the commentary is a place in the game: clicking it seeks there.
 el('commentary').addEventListener('click', (event) => {

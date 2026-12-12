@@ -432,7 +432,7 @@ html, body {
 .commentary li { margin: 1px 0; }
 .commentary:empty::after { content: "The commentary starts when the replay does."; color: var(--muted); font-size: 12px; }
 
-/* ---- the memory graph, over the broadcast rather than at `/` ---- */
+/* ---- the memory graph page ---- */
 :root {
   --graph-fact: #6ea8fe;
   --graph-procedure: #7ee2a8;
@@ -443,25 +443,46 @@ html, body {
   --graph-player: #dde4ec;
   --graph-muted: #8593a2;
 }
-.graph-view {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
+.graph-page {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  background: var(--bg);
+  height: 100vh;
 }
-.graph-view[hidden] { display: none; }
 .graph-bar {
   display: flex;
-  align-items: baseline;
-  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   padding: 11px 18px;
   border-bottom: 1px solid var(--line);
 }
-.graph-bar h2 { margin: 0; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; }
-.graph-bar .muted { margin-right: auto; color: var(--muted); font-size: 12px; }
-.graph-legend { display: flex; gap: 10px; color: var(--muted); font-size: 11.5px; }
+.graph-bar h1 { margin: 0; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
+.graph-bar .muted {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 320px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* The controls keep one line at any width; the count is the thing that gives. */
+.graph-actions { display: flex; align-items: center; gap: 12px; margin-left: auto; flex: 0 0 auto; white-space: nowrap; }
+.graph-bar button,
+.graph-bar .graph-link,
+.graph-bar .turn-toggle { white-space: nowrap; flex: 0 0 auto; }
+.graph-bar .turn-toggle { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 12px; }
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11.5px;
+}
 .graph-legend span { display: inline-flex; gap: 4px; align-items: center; }
 .sw.fact { background: var(--graph-fact); }
 .sw.procedure { background: var(--graph-procedure); }
@@ -469,21 +490,25 @@ html, body {
 .sw.episode { background: var(--graph-episode); }
 .sw.entity { background: var(--graph-entity); }
 .sw.supersedes { background: transparent; border: 1px dashed var(--graph-doctrine); }
-.graph-bar .turn-toggle { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 12px; }
+/* A 137-node graph at fit zoom is a wall of overlapping labels: names appear when
+   they can be read (few nodes, or zoomed in) and hover gives the rest. */
 .graph-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; }
 .graph-wrap svg { display: block; width: 100%; height: 100%; cursor: grab; }
 .graph-detail {
-  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   border-left: 1px solid var(--line);
   background: var(--panel);
-  overflow: auto;
   font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+.graph-detail-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
 .graph-detail .muted { color: var(--muted); }
 .graph-detail h3 { margin: 8px 0 4px; font-size: 13px; }
 .graph-detail h4 { margin: 12px 0 4px; font-size: 12px; color: var(--muted); }
 .graph-detail pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 11.5px; color: var(--muted); }
 .graph-node text { font-size: 9px; fill: var(--muted); pointer-events: none; }
+.graph-wrap .hide-labels .graph-node text { display: none; }
 .graph-node.closed { filter: saturate(0.4); }
 .graph-node.closed circle { opacity: 0.28; }
 .graph-node.closed text { opacity: 0.45; text-decoration: line-through; }
@@ -501,7 +526,9 @@ html, body {
 
 /* The top bar's controls are the graph bar's controls: one look, one size. */
 .top button,
-.graph-bar button {
+.top .graph-link,
+.graph-bar button,
+.graph-bar .graph-link {
   appearance: none;
   background: transparent;
   border: 1px solid var(--line);
@@ -510,9 +537,12 @@ html, body {
   padding: 3px 9px;
   font: inherit;
   font-size: 12px;
+  text-decoration: none;
   cursor: pointer;
 }
 .top button:hover,
-.graph-bar button:hover { color: var(--fg); border-color: var(--muted); }
+.top .graph-link:hover,
+.graph-bar button:hover,
+.graph-bar .graph-link:hover { color: var(--fg); border-color: var(--muted); }
 
 .sw.goal { background: transparent; border: 1.5px solid var(--fg); transform: rotate(45deg); border-radius: 0; }

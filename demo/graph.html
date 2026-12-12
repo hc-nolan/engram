@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Engram — memory graph</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <!--
+      The graph the brain worked out, as a page of its own. It is a static file
+      beside the replay — same stack, no build step, one server — rather than a
+      panel inside the replay or a page generated out of a TypeScript string.
+    -->
+    <div class="graph-page" id="graph-page">
+      <header class="graph-bar">
+        <span class="wordmark">Engram</span>
+        <h1>memory graph</h1>
+        <select class="picker small" id="graph-player" aria-label="Whose memory"></select>
+        <span class="muted graph-count"></span>
+        <div class="graph-actions">
+        <label class="turn-toggle"><input type="checkbox" id="graph-turns" /> show turns</label>
+        <button id="graph-fit" class="secondary">fit</button>
+        <button id="graph-reload" class="secondary">reload</button>
+        <a class="graph-link" id="graph-back" href="/">watch a game</a>
+        </div>
+      </header>
+      <div class="graph-wrap">
+        <svg id="graph-canvas"><g></g></svg>
+        <aside class="graph-detail">
+          <div class="graph-detail-body">
+            <p class="muted">
+              Click a node. Everything here came from a session; the citation is the event sequence you
+              can read.
+            </p>
+          </div>
+          <!-- A key, not a control: it belongs beside the picture, not in the bar
+               that has to stay on one line. -->
+          <div class="graph-legend" aria-label="Legend">
+            <span><i class="sw fact"></i>fact</span>
+            <span><i class="sw procedure"></i>procedure</span>
+            <span><i class="sw doctrine"></i>doctrine</span>
+            <span><i class="sw episode"></i>turn</span>
+            <span><i class="sw entity"></i>entity</span>
+            <span><i class="sw supersedes"></i>supersedes</span>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <script type="module" src="./graph-page.js"></script>
+  </body>
+</html>

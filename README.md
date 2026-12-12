@@ -74,11 +74,12 @@ Requires Node 24, which runs TypeScript directly. The `relate` binary arrives wi
 — no server, no Docker.
 
 Open `http://127.0.0.1:4319/`. That page is the broadcast: a real game replayed week by week,
-with the brain's recall beside it. Press **memory graph** (or `g`) for what the brain worked out —
-drag to arrange, scroll to zoom, click any node to read the events it came from. A superseded
-belief is drawn struck through, with the `SUPERSEDES` edge that closed it. It is the same page, on
-the same player the memory panel is showing, because a graph of somebody else's memory is a
-different question:
+with the brain's recall beside it. The **memory graph** link (or `/graph`) is a page of its own —
+what the brain worked out, on the player the replay was showing, because a graph of somebody
+else's memory is a different question. Drag to arrange, scroll to zoom, click any node to read the
+events it came from; a superseded belief is drawn struck through, with the `SUPERSEDES` edge that
+closed it. Both pages are plain static files in `demo/`, served by the same process — no build
+step, and no front end assembled out of a TypeScript string:
 
 ![the memory graph, with a superseded belief](docs/img/inspector-supersession.png)
 
@@ -319,7 +320,7 @@ docs/overnight.md  a session log: what broke, in the order it broke
 stores/demo/       a committed brain (Relate store + transcript log), inspectable and reproducible
 stores/records/    the game records it was built from
 scripts/           build-demo-store.sh, video-setup.sh, export-scene.sh, demo-script.md
-demo/              the page: replay, commentary and the memory graph, served at / (no build step)
+demo/              the front end: `/` the replay, `/graph` the memory graph (no build step)
 cna/               the wargame harness (submodule)
 ```
 

@@ -456,17 +456,31 @@ function sendFile(response: ServerResponse, path: string): void {
 }
 
 /**
- * The one app: the broadcast, with the memory graph behind a button.
+ * The front end: one stack, two pages.
  *
- * `/` and `/demo/` are the same page. The graph used to be a second page with
- * its own player picker, so watching a game and reading what the brain made of
- * it were two apps that could disagree about whose memory was on screen. Old
- * links to `/demo/` keep working.
+ * `/` is the replay, `/graph` is the brain's belief graph, and both are static
+ * files in `demo/` served by this one process — no build step, no router, no
+ * page assembled out of a TypeScript string. They were two stacks before: the
+ * graph was `src/inspector.ts` generating HTML, so a change to the front end
+ * meant knowing which of the two you were in. `/demo/…` keeps working for older
+ * links.
  */
-const DEMO_ASSETS = new Set(['index.html', 'app.js', 'style.css', 'map.js', 'charts.js', 'graph.js', 'commentary.js', 'story.js']);
+const DEMO_ASSETS = new Set([
+  'index.html',
+  'graph.html',
+  'app.js',
+  'graph.js',
+  'graph-page.js',
+  'style.css',
+  'map.js',
+  'charts.js',
+  'commentary.js',
+  'story.js',
+]);
 
 function demoRouteFor(pathname: string): string | null {
   if (pathname === '/' || pathname === '/index.html' || pathname === '/demo' || pathname === '/demo/') return 'index.html';
+  if (pathname === '/graph' || pathname === '/memory') return 'graph.html';
   for (const prefix of ['/demo/', '/']) {
     if (!pathname.startsWith(prefix)) continue;
     const rest = pathname.slice(prefix.length);

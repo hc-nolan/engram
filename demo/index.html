@@ -12,7 +12,7 @@
         <span class="wordmark">Engram</span>
         <select class="picker" id="game" aria-label="Game"></select>
         <span class="where" id="where">week 1</span>
-        <button id="graph-open" class="secondary" title="What the brain remembers (g)">memory graph</button>
+        <a class="graph-link" id="graph-open" href="/graph" title="What the brain remembers: its belief graph">memory graph</a>
       </header>
 
       <!-- Fourth-quarter score, not a stats table: who holds what, how strong,
@@ -69,34 +69,6 @@
         </div>
       </footer>
     </div>
-
-    <!-- The brain's belief graph, in this app rather than a second one at `/`. -->
-    <section class="graph-view" id="graph-view" hidden aria-label="Memory graph">
-      <div class="graph-bar">
-        <h2>Memory graph</h2>
-        <span class="muted graph-count"></span>
-        <!-- The inspector's legend, restored: without it the node colours are a
-             decoration nobody can read. -->
-        <span class="graph-legend">
-          <span><i class="sw fact"></i>fact</span>
-          <span><i class="sw procedure"></i>procedure</span>
-          <span><i class="sw doctrine"></i>doctrine</span>
-          <span><i class="sw episode"></i>turn</span>
-          <span><i class="sw entity"></i>entity</span>
-          <span><i class="sw supersedes"></i>supersedes</span>
-        </span>
-        <label class="turn-toggle"><input type="checkbox" /> show turns</label>
-        <button id="graph-fit" class="secondary">fit</button>
-        <button id="graph-reload" class="secondary">reload</button>
-        <button id="graph-close" class="secondary">close</button>
-      </div>
-      <div class="graph-wrap">
-        <svg><g></g></svg>
-        <aside class="graph-detail">
-          <p class="muted">Click a node. Everything here came from a session; the citation is the event sequence you can read.</p>
-        </aside>
-      </div>
-    </section>
 
     <script type="module" src="./app.js"></script>
   </body>
